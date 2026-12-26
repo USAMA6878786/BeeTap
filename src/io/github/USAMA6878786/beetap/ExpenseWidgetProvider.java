@@ -344,7 +344,7 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
             if (horizontal && widthDp < 280) {
                 float scale = Math.max(0.78f, (float) widthDp / 280f);
                 views.setTextViewTextSize(R.id.w_day_value,
-                        TypedValue.COMPLEX_UNIT_SP, 14f * scale);
+                        TypedValue.COMPLEX_UNIT_SP, 14.5f * scale);
                 views.setTextViewTextSize(R.id.w_week_value,
                         TypedValue.COMPLEX_UNIT_SP, 12.5f * scale);
                 views.setTextViewTextSize(R.id.w_month_value,
@@ -361,7 +361,7 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
                         TypedValue.COMPLEX_UNIT_SP, 12.5f * scale);
             }
             if (!reveal) {
-                int maskColor = Color.parseColor("#9A9288");
+                int maskColor = Color.parseColor("#A39B91");
                 views.setTextColor(R.id.w_day_value, maskColor);
                 views.setTextColor(R.id.w_week_value, maskColor);
                 views.setTextColor(R.id.w_month_value, maskColor);

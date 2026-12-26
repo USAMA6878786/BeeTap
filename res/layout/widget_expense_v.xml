@@ -34,7 +34,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="今日支出"
-                android:textColor="#6B6055"
+                android:textColor="#6E6862"
                 android:textSize="11sp"
                 android:includeFontPadding="false" />
 
@@ -50,8 +50,8 @@
                 android:layout_marginLeft="6dp"
                 android:text="****"
                 android:textStyle="bold"
-                android:textColor="#1B1917"
-                android:textSize="14sp" />
+                android:textColor="#8A5100"
+                android:textSize="15.5sp" />
         </LinearLayout>
 
         <FrameLayout
@@ -74,8 +74,8 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="本周支出"
-                android:textColor="#8A8A8E"
-                android:textSize="10sp"
+                android:textColor="#6E6862"
+                android:textSize="10.5sp"
                 android:includeFontPadding="false" />
 
             <TextView
@@ -89,8 +89,7 @@
                 android:includeFontPadding="false"
                 android:layout_marginLeft="6dp"
                 android:text="****"
-                android:textStyle="bold"
-                android:textColor="#3A352F"
+                android:textColor="#3A3530"
                 android:textSize="12.5sp" />
         </LinearLayout>
 
@@ -107,8 +106,8 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="本月支出"
-                android:textColor="#8A8A8E"
-                android:textSize="10sp"
+                android:textColor="#6E6862"
+                android:textSize="10.5sp"
                 android:includeFontPadding="false" />
 
             <TextView
@@ -122,8 +121,7 @@
                 android:includeFontPadding="false"
                 android:layout_marginLeft="6dp"
                 android:text="****"
-                android:textStyle="bold"
-                android:textColor="#3A352F"
+                android:textColor="#3A3530"
                 android:textSize="12.5sp" />
         </LinearLayout>
     </LinearLayout>
