@@ -17,6 +17,7 @@ import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.os.Build;
 import android.os.Bundle;
@@ -329,7 +330,8 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
             int[] size = bitmapSize(context, widthDp, heightDp);
             Bitmap bg = null;
             try {
-                bg = roundedBg(context, size[0], size[1], alpha, surface, outline);
+                bg = roundedBg(context, size[0], size[1], alpha, surface, outline,
+                        wallpaperCrop(context, size[0], size[1], id));
             } catch (Throwable t) {
                 Logx.w("[widget] bitmap bg failed, falling back to flat color: " + t.getMessage());
             }
@@ -460,8 +462,70 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
      * "光学特征"画进静态位图：玻璃片边缘会压缩一片亮环、光从左上打进来、
      * 边缘带一点色散彩边、外沿有一道细亮线。
      */
+    /**
+     * 从系统壁纸裁一块并模糊，作为玻璃后面"透出来的东西"。
+     * 拿不到壁纸（无权限/无壁纸）时返回 null，退化为纯色玻璃。
+     */
+    private static Bitmap wallpaperCrop(Context c, int w, int h, int id) {
+        try {
+            android.app.WallpaperManager wm = android.app.WallpaperManager.getInstance(c);
+            if (wm == null) {
+                return null;
+            }
+            android.graphics.drawable.Drawable d = wm.getDrawable();
+            if (d == null) {
+                return null;
+            }
+            int dw = d.getIntrinsicWidth(), dh = d.getIntrinsicHeight();
+            if (dw <= 0 || dh <= 0) {
+                return null;
+            }
+            // 壁纸按 cover 缩放到屏幕比例，再取中央偏下的一块（小组件常在桌面中下部）
+            Bitmap full = Bitmap.createBitmap(dw, dh, Bitmap.Config.ARGB_8888);
+            Canvas cv = new Canvas(full);
+            d.setBounds(0, 0, dw, dh);
+            d.draw(cv);
+
+            int dispW = c.getResources().getDisplayMetrics().widthPixels;
+            int dispH = c.getResources().getDisplayMetrics().heightPixels;
+            float scale = Math.max((float) dispW / dw, (float) dispH / dh);
+            int visW = (int) (dw * scale), visH = (int) (dh * scale);
+            // 放大到屏幕尺寸
+            Bitmap screen = Bitmap.createBitmap(visW, visH, Bitmap.Config.ARGB_8888);
+            Canvas c2 = new Canvas(screen);
+            c2.drawBitmap(full, null, new Rect(0, 0, visW, visH), null);
+
+            // 裁出与小组件同尺寸的一块（取屏幕水平居中、垂直 62% 处，桌面小组件常见位置）
+            int cx = Math.max(0, (visW - w) / 2);
+            int cy = Math.max(0, (int) (visH * 0.62f) - h / 2);
+            if (cx + w > visW) { w = Math.max(1, visW - cx); }
+            if (cy + h > visH) { h = Math.max(1, visH - cy); }
+            Bitmap crop = Bitmap.createBitmap(screen, cx, cy, w, h);
+            return blur(crop, Math.max(8f, dp2px(c, 1) * 14f));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 用盒式/高斯近似模糊（Downscale → 平滑放大），便宜且效果够。 */
+    private static Bitmap blur(Bitmap src, float radius) {
+        try {
+            int w = Math.max(1, src.getWidth()), h = Math.max(1, src.getHeight());
+            float f = Math.max(1f, radius / 4f);
+            int sw = Math.max(1, (int) (w / f)), sh = Math.max(1, (int) (h / f));
+            Bitmap small = Bitmap.createScaledBitmap(src, sw, sh, true);
+            Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas cv = new Canvas(out);
+            Paint p = new Paint(Paint.FILTER_BITMAP_FLAG);
+            cv.drawBitmap(small, null, new Rect(0, 0, w, h), p);
+            return out;
+        } catch (Throwable t) {
+            return src;
+        }
+    }
+
     private static Bitmap roundedBg(Context context, int w, int h, int alpha,
-                                    int surface, int outline) {
+                                    int surface, int outline, Bitmap wallpaper) {
         int ww = Math.max(4, Math.min(w, 720));
         int hh = Math.max(4, Math.min(h, 720));
         int a = Math.max(0, Math.min(255, alpha));
@@ -478,10 +542,29 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
         canvas.clipPath(clip);
 
         // 1) 玻璃底色：左上偏亮 → 右下偏深（光从左上进来）
+        // 1.0) 玻璃后面透出来的壁纸（模糊采样，先画，决定玻璃的"透"）
+        if (wallpaper != null) {
+            try {
+                paint.setAlpha(a);
+                paint.setColorFilter(new android.graphics.ColorMatrixColorFilter(
+                        new float[]{
+                                1.05f, 0, 0, 0, 4,
+                                0, 1.05f, 0, 0, 4,
+                                0, 0, 1.05f, 0, 4,
+                                0, 0, 0, 1f, 0
+                        }));
+                canvas.drawBitmap(wallpaper, null, new RectF(0, 0, ww, hh), paint);
+                paint.setColorFilter(null);
+                paint.setAlpha(255);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // 底色只画薄薄一层（玻璃的"雾"），主要透出后面采样的壁纸
         paint.setShader(new LinearGradient(0, 0, ww, hh,
-                new int[]{withAlpha(mix(surface, Color.WHITE, 0.45f), a),
-                        withAlpha(surface, a),
-                        withAlpha(mix(surface, outline, 0.35f), a)},
+                new int[]{withAlpha(mix(surface, Color.WHITE, 0.55f), (int) (a * 0.30f)),
+                        withAlpha(surface, (int) (a * 0.22f)),
+                        withAlpha(mix(surface, outline, 0.20f), (int) (a * 0.28f))},
                 new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
         canvas.drawRect(full, paint);
         paint.setShader(null);
