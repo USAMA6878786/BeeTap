@@ -120,10 +120,16 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
                 scheduleAutoHide(app, until);
             }
         } else if (Const.ACTION_WIDGET_PING.equals(action)) {
-            // 宿主那边记账成功后的静默刷新：只更新数字，不打开任何界面。
-            // 如果这次把金额刷变了，自动展示 10 秒再隐藏。
-            Logx.i("[widget] host ping -> silent refresh (data changed)");
-            refreshAll(context.getApplicationContext(), true);
+            // 记账成功的 ping = 刚刚记了一笔 → 直接展示 10 秒再隐藏。
+            // 不用「刷新前后金额有没有变」来判断：ping 到达前别的刷新已经可能把缓存更新了，
+            // 一比就是"没变化"，导致自动展示不触发（2026-12-26 实测踩到）。
+            Context app = context.getApplicationContext();
+            long until = System.currentTimeMillis() + REVEAL_MS;
+            WidgetPrefs.setRevealUntil(app, until);
+            Logx.i("[widget] 记账 ping → 自动展示 10 秒");
+            drawCachedAll(app);
+            refreshAll(app);
+            scheduleAutoHide(app, until);
         }
     }
 
@@ -171,15 +177,6 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
      * 数字是一样的，第二遍纯属白干。
      */
     static void refreshAll(final Context context) {
-        refreshAll(context, false);
-    }
-
-    /**
-     * 刷新所有小组件。
-     *
-     * @param revealOnChange true 时（仅"刚记完账"触发）：若金额确实变了，自动展示 10 秒后隐藏。
-     */
-    static void refreshAll(final Context context, final boolean revealOnChange) {
         long now = System.currentTimeMillis();
         if (now - lastRefreshAllAt < 400L) {
             Logx.i("[widget] 400ms 内刚刷过，跳过这次重复刷新");
@@ -196,23 +193,9 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
                     if (ids == null || ids.length == 0) {
                         return;
                     }
-                    boolean hadCache = WidgetPrefs.hasCache(context);
-                    double[] prev = WidgetPrefs.cached(context);
                     WidgetBridge.Data data = WidgetBridge.query(context, QUERY_TIMEOUT_MS);
                     if (data.received && data.ok) {
                         WidgetPrefs.cache(context, data.day, data.week, data.month, data.currency);
-                    }
-                    if (revealOnChange && data.received && data.ok) {
-                        boolean changed = hadCache
-                                && (Math.abs(prev[0] - data.day) > 0.0001
-                                    || Math.abs(prev[1] - data.week) > 0.0001
-                                    || Math.abs(prev[2] - data.month) > 0.0001);
-                        if (changed) {
-                            long until = System.currentTimeMillis() + REVEAL_MS;
-                            WidgetPrefs.setRevealUntil(context, until);
-                            Logx.i("[widget] 金额发生变动 → 自动展示 10 秒");
-                            scheduleAutoHide(context, until);
-                        }
                     }
                     for (int i = 0; i < ids.length; i++) {
                         draw(context, mgr, ids[i], mgr.getAppWidgetOptions(ids[i]),
