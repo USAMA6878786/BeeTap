@@ -328,8 +328,6 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
                 views.setInt(R.id.widget_bg, "setBackgroundColor",
                         Color.argb(Math.max(0, Math.min(255, alpha)), 255, 255, 255));
             }
-            // 眼睛按钮的圆形底用**同一个 alpha** 画，调透明度时与小组件背景同步变化。
-            views.setImageViewBitmap(R.id.w_eye_bg, eyePillBitmap(context, alpha));
 
             // 今日为主角、本周/本月为次级的字色与字号在布局 XML 里定，
             // 这里不再用统一颜色覆盖，避免把层级抹平。
@@ -420,26 +418,6 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
             h = Math.max(4, (int) (h * scale));
         }
         return new int[]{w, h};
-    }
-
-    /**
-     * 眼睛按钮圆形底：透明度直接取小组件的 {@code alpha}，颜色与白卡接近，
-     * 只做一层很淡的分离，不会在调低透明度时变成一块实心的白饼。
-     */
-    private static Bitmap eyePillBitmap(Context context, int alpha) {
-        int a = Math.max(0, Math.min(255, alpha));
-        int size = Math.max(72, dp2px(context, 80));
-        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(bmp);
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        float r = size / 2f;
-        paint.setColor(Color.argb(a, 246, 243, 238));
-        canvas.drawCircle(r, r, r - 1f, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1f, dp2px(context, 1) * 0.7f));
-        paint.setColor(Color.argb(a, 228, 221, 212));
-        canvas.drawCircle(r, r, r - paint.getStrokeWidth() / 2f, paint);
-        return bmp;
     }
 
     private static Bitmap roundedBg(Context context, int w, int h, int alpha) {

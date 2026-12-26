@@ -137,13 +137,6 @@
             android:layout_gravity="center_vertical">
 
             <ImageView
-                android:id="@+id/w_eye_bg"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:contentDescription="@null"
-                android:scaleType="fitXY" />
-
-            <ImageView
                 android:id="@+id/w_eye"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
