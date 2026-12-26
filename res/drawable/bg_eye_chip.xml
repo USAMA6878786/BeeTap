@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 小组件眼睛的浅色圆形胶囊：让"可点"这件事一眼可见，而不是悬空的裸图标 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="#EFEAE2" />
+</shape>

@@ -8,6 +8,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
+import android.graphics.Shader;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
@@ -51,7 +53,7 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
     static final long REVEAL_MS = 10_000L;
 
     /** 隐藏占位符。 */
-    private static final String MASK = "****";
+    private static final String MASK = "••••";
 
     /** 自动隐藏定时器的代数，防止旧的定时器把新一轮展示提前关掉。 */
     private static volatile long hideToken = 0L;
@@ -326,9 +328,8 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
                         Color.argb(Math.max(0, Math.min(255, alpha)), 255, 255, 255));
             }
 
-            // 数字始终用正常深色：不再因为"蜜蜂记账没在跑/数据不是实时"而变灰。
-            // 没有缓存时才显示「—」，但那也是正常颜色（灰字容易被误读成"出故障了"）。
-            int color = Color.parseColor("#222222");
+            // 今日为主角、本周/本月为次级的字色与字号在布局 XML 里定，
+            // 这里不再用统一颜色覆盖，避免把层级抹平。
             // 隐私模式：默认只显示星号，不泄露任何数字；仅在展示窗口里显示真实金额。
             // 连"—"都不在隐藏时显示 —— 有缓存但藏起来时统一是星号，无缓存才显示占位横线。
             boolean reveal = WidgetPrefs.isRevealed(context);
@@ -340,9 +341,6 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
                     reveal ? (empty ? "—" : money(values[2], currency)) : MASK);
             views.setImageViewResource(R.id.w_eye,
                     reveal ? R.drawable.ic_eye : R.drawable.ic_eye_off);
-            views.setTextColor(R.id.w_day_value, color);
-            views.setTextColor(R.id.w_week_value, color);
-            views.setTextColor(R.id.w_month_value, color);
 
             Intent refresh = new Intent(context, ExpenseWidgetProvider.class);
             refresh.setAction(ACTION_REFRESH);
@@ -395,9 +393,22 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
         Bitmap bmp = Bitmap.createBitmap(ww, hh, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bmp);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        paint.setColor(Color.argb(Math.max(0, Math.min(255, alpha)), 255, 255, 255));
-        float radius = dp2px(context, 16);
+        // 参考 Android 12+ 小组件与 WidgetsHub 的 Material You 卡片：
+        // 圆角白底 + 顶部一层极淡高光渐变（近似"轻 elevation"），比纯平色更有质感，
+        // 但绝不渐变出彩 —— 小组件在桌面上要安静。
+        paint.setShader(new LinearGradient(0, 0, 0, hh,
+                new int[]{Color.argb(Math.max(0, Math.min(255, alpha)), 255, 255, 255),
+                        Color.argb(Math.max(0, Math.min(255, alpha)), 250, 250, 252)},
+                null, Shader.TileMode.CLAMP));
+        // 圆角贴近 Android 12+ 系统小组件半径（≤28dp），内边距足够避免内容被裁。
+        float radius = Math.min(dp2px(context, 24), Math.min(ww, hh) / 2f);
         canvas.drawRoundRect(new RectF(0, 0, ww, hh), radius, radius, paint);
+        // 1px 发丝描边：白卡在浅色壁纸上有一层干净的边界，不靠重阴影。
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(Math.max(1f, dp2px(context, 1) * 0.6f));
+        paint.setColor(Color.argb(Math.max(0, Math.min(255, alpha)), 233, 226, 216));
+        canvas.drawRoundRect(new RectF(0.6f, 0.6f, ww - 0.6f, hh - 0.6f), radius, radius, paint);
         return bmp;
     }
 
