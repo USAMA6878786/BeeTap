@@ -33,21 +33,42 @@ final class Ui {
     // ---------------- 色彩令牌（M3 语义命名） ----------------
 
     /** 页面底色（surface）。 */
-    static final int BACKGROUND = Color.parseColor("#FFFBFF");
+    static int BACKGROUND = Color.parseColor("#FFFBFF");
     /** 卡片底色（surfaceContainer）。 */
-    static final int SURFACE_CONTAINER = Color.parseColor("#F7F0E8");
+    static int SURFACE_CONTAINER = Color.parseColor("#F7F0E8");
     /** 主色（primary）。 */
-    static final int PRIMARY = Color.parseColor("#8A5100");
-    static final int ON_PRIMARY = Color.WHITE;
+    static int PRIMARY = Color.parseColor("#8A5100");
+    static int ON_PRIMARY = Color.WHITE;
     /** 主色容器（primaryContainer），用于 tonal 按钮与高亮块。 */
-    static final int PRIMARY_CONTAINER = Color.parseColor("#FFDDB8");
-    static final int ON_PRIMARY_CONTAINER = Color.parseColor("#2B1700");
+    static int PRIMARY_CONTAINER = Color.parseColor("#FFDDB8");
+    static int ON_PRIMARY_CONTAINER = Color.parseColor("#2B1700");
     /** 主要文字。 */
-    static final int ON_SURFACE = Color.parseColor("#1D1B16");
+    static int ON_SURFACE = Color.parseColor("#1D1B16");
     /** 次要文字。 */
-    static final int ON_SURFACE_VARIANT = Color.parseColor("#514539");
+    static int ON_SURFACE_VARIANT = Color.parseColor("#514539");
     /** 未选中态的描边/轨道。 */
-    static final int OUTLINE_VARIANT = Color.parseColor("#D5C3B2");
+    static int OUTLINE_VARIANT = Color.parseColor("#D5C3B2");
+    /**
+     * 把上面这套色板切到系统 Material You（Monet）动态取色。
+     *
+     * <p>每个页面 onCreate 时调一次：Android 12+ 从系统主题读当前壁纸色板，
+     * 并随深浅色模式自动变化；低版本保持默认蜂蜜色板。
+     * 用可变静态字段是因为这里没有 AndroidX 主题资源可用，所有绘制都走这些令牌。
+     */
+    static void applyMonet(Context c) {
+        BACKGROUND = Monet.background(c);
+        SURFACE_CONTAINER = Monet.surfaceContainer(c);
+        PRIMARY = Monet.primary(c);
+        ON_PRIMARY = Monet.onPrimary(c);
+        PRIMARY_CONTAINER = Monet.primaryContainer(c);
+        ON_PRIMARY_CONTAINER = Monet.onPrimaryContainer(c);
+        ON_SURFACE = Monet.onSurface(c);
+        ON_SURFACE_VARIANT = Monet.onSurfaceVariant(c);
+        OUTLINE_VARIANT = Monet.outlineVariant(c);
+        Logx.i("[ui] Monet 取色已应用: primary=" + Integer.toHexString(PRIMARY)
+                + " surface=" + Integer.toHexString(BACKGROUND));
+    }
+
     // ---------------- 尺寸令牌（M3 常用档位） ----------------
 
     /** 页面左右留白。 */

@@ -12,6 +12,8 @@ import android.graphics.LinearGradient;
 import android.graphics.Shader;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.drawable.Drawable;
 import android.graphics.RectF;
 import android.os.Build;
 import android.os.Bundle;
@@ -315,10 +317,16 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
                     horizontal ? R.layout.widget_expense_h : R.layout.widget_expense_v);
 
             int alpha = WidgetPrefs.alpha(context, id);
+            int surface = Monet.background(context);
+            int outline = Monet.outlineVariant(context);
+            int onSurface = Monet.onSurface(context);
+            int onSurfaceVariant = Monet.onSurfaceVariant(context);
+            int accent = Monet.primary(context);
+            int mask = mix(onSurfaceVariant, surface, 0.45f);
             int[] size = bitmapSize(context, widthDp, heightDp);
             Bitmap bg = null;
             try {
-                bg = roundedBg(context, size[0], size[1], alpha);
+                bg = roundedBg(context, size[0], size[1], alpha, surface, outline);
             } catch (Throwable t) {
                 Logx.w("[widget] bitmap bg failed, falling back to flat color: " + t.getMessage());
             }
@@ -340,7 +348,7 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
                     reveal ? (empty ? "—" : money(values[1], currency)) : MASK);
             views.setTextViewText(R.id.w_month_value,
                     reveal ? (empty ? "—" : money(values[2], currency)) : MASK);
-            // 横版三列平分宽度：列窄时按比例缩字号，避免 ¥34,399.76 被省略号截断
+            // 横版三列平分宽度：列窄时按比例缩字号，避免长金额被省略号截断
             if (horizontal && widthDp < 280) {
                 float scale = Math.max(0.78f, (float) widthDp / 280f);
                 views.setTextViewTextSize(R.id.w_day_value,
@@ -350,30 +358,17 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
                 views.setTextViewTextSize(R.id.w_month_value,
                         TypedValue.COMPLEX_UNIT_SP, 12.5f * scale);
             }
-            // 横版三列平分宽度：列窄时按比例缩字号，避免 ¥34,399.76 被省略号截断
-            if (horizontal && widthDp < 280) {
-                float scale = Math.max(0.78f, (float) widthDp / 280f);
-                views.setTextViewTextSize(R.id.w_day_value,
-                        TypedValue.COMPLEX_UNIT_SP, 14f * scale);
-                views.setTextViewTextSize(R.id.w_week_value,
-                        TypedValue.COMPLEX_UNIT_SP, 12.5f * scale);
-                views.setTextViewTextSize(R.id.w_month_value,
-                        TypedValue.COMPLEX_UNIT_SP, 12.5f * scale);
-            }
-            if (!reveal) {
-                int maskColor = Color.parseColor("#A39B91");
-                views.setTextColor(R.id.w_day_value, maskColor);
-                views.setTextColor(R.id.w_week_value, maskColor);
-                views.setTextColor(R.id.w_month_value, maskColor);
-            }
-            if (!reveal) {
-                int maskColor = Color.parseColor("#9A9288");
-                views.setTextColor(R.id.w_day_value, maskColor);
-                views.setTextColor(R.id.w_week_value, maskColor);
-                views.setTextColor(R.id.w_month_value, maskColor);
-            }
-            views.setImageViewResource(R.id.w_eye,
-                    reveal ? R.drawable.ic_eye : R.drawable.ic_eye_off);
+            // Monet 动态取色：灰标签 + 近黑数值，今日金额用品牌主色；
+            // 隐藏时统一淡化为 mask —— 低透明度下也不会糊成一片灰
+            views.setTextColor(R.id.w_day_label, onSurfaceVariant);
+            views.setTextColor(R.id.w_week_label, onSurfaceVariant);
+            views.setTextColor(R.id.w_month_label, onSurfaceVariant);
+            views.setTextColor(R.id.w_day_value, reveal ? accent : mask);
+            views.setTextColor(R.id.w_week_value, reveal ? onSurface : mask);
+            views.setTextColor(R.id.w_month_value, reveal ? onSurface : mask);
+            views.setImageViewBitmap(R.id.w_eye,
+                    eyeIconBitmap(context, reveal ? R.drawable.ic_eye : R.drawable.ic_eye_off,
+                            onSurfaceVariant));
 
             Intent refresh = new Intent(context, ExpenseWidgetProvider.class);
             refresh.setAction(ACTION_REFRESH);
@@ -420,7 +415,38 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
         return new int[]{w, h};
     }
 
-    private static Bitmap roundedBg(Context context, int w, int h, int alpha) {
+    private static int withAlpha(int color, int alpha) {
+        int a = Math.max(0, Math.min(255, alpha));
+        return Color.argb(a, Color.red(color), Color.green(color), Color.blue(color));
+    }
+
+    private static int mix(int from, int to, float t) {
+        float u = Math.max(0f, Math.min(1f, t));
+        int a = (int) (Color.alpha(from) + (Color.alpha(to) - Color.alpha(from)) * u);
+        int r = (int) (Color.red(from) + (Color.red(to) - Color.red(from)) * u);
+        int g = (int) (Color.green(from) + (Color.green(to) - Color.green(from)) * u);
+        int b = (int) (Color.blue(from) + (Color.blue(to) - Color.blue(from)) * u);
+        return Color.argb(a, r, g, b);
+    }
+
+    /** 把线稿眼睛矢量图着色成当前 Monet 次级文字色，保持与标签同一视觉平面。 */
+    private static Bitmap eyeIconBitmap(Context c, int resId, int color) {
+        int size = dp2px(c, 20);
+        Bitmap b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        try {
+            Drawable d = c.getDrawable(resId);
+            if (d != null) {
+                d.setBounds(0, 0, size, size);
+                d.setColorFilter(color, PorterDuff.Mode.SRC_IN);
+                d.draw(new Canvas(b));
+            }
+        } catch (Throwable ignored) {
+        }
+        return b;
+    }
+
+    private static Bitmap roundedBg(Context context, int w, int h, int alpha,
+                                    int surface, int outline) {
         int ww = Math.max(4, Math.min(w, 720));
         int hh = Math.max(4, Math.min(h, 720));
         Bitmap bmp = Bitmap.createBitmap(ww, hh, Bitmap.Config.ARGB_8888);
@@ -430,8 +456,8 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
         // 圆角白底 + 顶部一层极淡高光渐变（近似"轻 elevation"），比纯平色更有质感，
         // 但绝不渐变出彩 —— 小组件在桌面上要安静。
         paint.setShader(new LinearGradient(0, 0, 0, hh,
-                new int[]{Color.argb(Math.max(0, Math.min(255, alpha)), 255, 255, 255),
-                        Color.argb(Math.max(0, Math.min(255, alpha)), 250, 250, 252)},
+                new int[]{withAlpha(surface, alpha),
+                        withAlpha(mix(surface, outline, 0.25f), alpha)},
                 null, Shader.TileMode.CLAMP));
         // 圆角贴近 Android 12+ 系统小组件半径（≤28dp），内边距足够避免内容被裁。
         float radius = Math.min(dp2px(context, 24), Math.min(ww, hh) / 2f);
@@ -440,7 +466,7 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
         paint.setShader(null);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(Math.max(1f, dp2px(context, 1) * 0.6f));
-        paint.setColor(Color.argb(Math.max(0, Math.min(255, alpha)), 233, 226, 216));
+        paint.setColor(withAlpha(outline, alpha));
         canvas.drawRoundRect(new RectF(0.6f, 0.6f, ww - 0.6f, hh - 0.6f), radius, radius, paint);
         return bmp;
     }

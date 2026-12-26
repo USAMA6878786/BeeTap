@@ -42,6 +42,7 @@ public class SettingsActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("BeeTap");
+        Ui.applyMonet(this);
         Logx.init(Prefs.appLogPath(this));
         Logx.i("[settings] opened, module " + versionName());
 
