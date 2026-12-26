@@ -345,7 +345,7 @@ final class Ui {
             canvas.drawRoundRect(0, 0, trackW, trackH, r, r, paint);
 
             float cx = checked ? trackW - r : r;
-            paint.setColor(checked ? ON_PRIMARY : Color.parseColor("#FFFFFF"));
+            paint.setColor(checked ? ON_PRIMARY : BACKGROUND);
             canvas.drawCircle(cx, trackH / 2f, knobD / 2f, paint);
         }
 

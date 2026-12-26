@@ -52,7 +52,7 @@ public class WidgetConfigActivity extends Activity {
         intro.setText("拖动下面的滑块调整小组件背景的透明度。\n"
                 + "小组件显示今日 / 本周 / 本月支出；把它横向拉长后会自动变成左中右三列。");
         intro.setTextSize(13.5f);
-        intro.setTextColor(Color.parseColor("#444441"));
+        intro.setTextColor(Ui.ON_SURFACE_VARIANT);
         intro.setLineSpacing(dp(3), 1f);
         root.addView(intro);
 
@@ -69,14 +69,14 @@ public class WidgetConfigActivity extends Activity {
 
         previewValues = new TextView(this);
         previewValues.setTextSize(13f);
-        previewValues.setTextColor(Color.parseColor("#222222"));
+        previewValues.setTextColor(Ui.ON_SURFACE);
         previewValues.setGravity(Gravity.CENTER);
         previewBox.addView(previewValues);
 
         TextView previewHint = new TextView(this);
         previewHint.setText("预览（深色底衬是为了看清透明度）");
         previewHint.setTextSize(11f);
-        previewHint.setTextColor(Color.parseColor("#8A8A8E"));
+        previewHint.setTextColor(Ui.ON_SURFACE_VARIANT);
         previewHint.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams hintLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -169,7 +169,7 @@ public class WidgetConfigActivity extends Activity {
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.RECTANGLE);
         bg.setCornerRadius(dp(16));
-        bg.setColor(ExpenseWidgetProvider.bgColor(alpha));
+        bg.setColor(ExpenseWidgetProvider.bgColor(this, alpha));
         previewBox.setBackground(bg);
     }
 

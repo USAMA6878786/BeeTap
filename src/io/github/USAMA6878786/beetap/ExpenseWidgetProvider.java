@@ -333,8 +333,7 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
             if (bg != null) {
                 views.setImageViewBitmap(R.id.widget_bg, bg);
             } else {
-                views.setInt(R.id.widget_bg, "setBackgroundColor",
-                        Color.argb(Math.max(0, Math.min(255, alpha)), 255, 255, 255));
+                views.setInt(R.id.widget_bg, "setBackgroundColor", withAlpha(surface, alpha));
             }
 
             // 今日为主角、本周/本月为次级的字色与字号在布局 XML 里定，
@@ -369,6 +368,11 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
             views.setImageViewBitmap(R.id.w_eye,
                     eyeIconBitmap(context, reveal ? R.drawable.ic_eye : R.drawable.ic_eye_off,
                             onSurfaceVariant));
+            // 分隔线也用 Monet 描边色按同一透明度着色，不再留死黑线
+            views.setInt(R.id.w_div1, "setBackgroundColor", withAlpha(outline, alpha));
+            if (horizontal) {
+                views.setInt(R.id.w_div2, "setBackgroundColor", withAlpha(outline, alpha));
+            }
 
             Intent refresh = new Intent(context, ExpenseWidgetProvider.class);
             refresh.setAction(ACTION_REFRESH);
@@ -518,7 +522,7 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
     }
 
     /** 供配置页预览背景色用。 */
-    static int bgColor(int alpha) {
-        return Color.argb(Math.max(0, Math.min(255, alpha)), 255, 255, 255);
+    static int bgColor(Context c, int alpha) {
+        return withAlpha(Monet.background(c), alpha);
     }
 }
