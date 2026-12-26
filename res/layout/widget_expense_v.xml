@@ -128,11 +128,18 @@
 
     <!-- 隐私开关：正中圆形按钮，40dp 触控区，不挤占数值列 -->
     <ImageView
+        android:id="@+id/w_eye_bg"
+        android:layout_width="40dp"
+        android:layout_height="40dp"
+        android:layout_gravity="center"
+        android:contentDescription="@null"
+        android:scaleType="fitXY" />
+
+    <ImageView
         android:id="@+id/w_eye"
         android:layout_width="40dp"
         android:layout_height="40dp"
         android:layout_gravity="center"
-        android:background="@drawable/bg_eye_pill"
         android:clickable="true"
         android:contentDescription="@null"
         android:scaleType="center"
