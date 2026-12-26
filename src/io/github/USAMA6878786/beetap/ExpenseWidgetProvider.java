@@ -545,29 +545,31 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
         // 1.0) 玻璃后面透出来的壁纸（模糊采样，先画，决定玻璃的"透"）
         if (wallpaper != null) {
             try {
-                paint.setAlpha(a);
+                // 壁纸只透"色"：降饱和 + 提亮 + 低不透明度（0.42），
+                // 深色壁纸下也不会把玻璃压成一块暗色，文字对比度得以保住
+                paint.setAlpha((int) (a * 0.30f));
                 paint.setColorFilter(new android.graphics.ColorMatrixColorFilter(
                         new float[]{
-                                1.05f, 0, 0, 0, 4,
-                                0, 1.05f, 0, 0, 4,
-                                0, 0, 1.05f, 0, 4,
+                                0.62f, 0.14f, 0.14f, 0, 165,
+                                0.14f, 0.62f, 0.14f, 0, 165,
+                                0.14f, 0.14f, 0.62f, 0, 165,
                                 0, 0, 0, 1f, 0
                         }));
                 canvas.drawBitmap(wallpaper, null, new RectF(0, 0, ww, hh), paint);
                 paint.setColorFilter(null);
-                paint.setAlpha(255);
             } catch (Throwable ignored) {
             }
         }
 
         // 底色只画薄薄一层（玻璃的"雾"），主要透出后面采样的壁纸
         paint.setShader(new LinearGradient(0, 0, ww, hh,
-                new int[]{withAlpha(mix(surface, Color.WHITE, 0.55f), (int) (a * 0.30f)),
-                        withAlpha(surface, (int) (a * 0.22f)),
-                        withAlpha(mix(surface, outline, 0.20f), (int) (a * 0.28f))},
+                new int[]{withAlpha(mix(surface, Color.WHITE, 0.82f), (int) (a * 0.86f)),
+                        withAlpha(mix(surface, Color.WHITE, 0.62f), (int) (a * 0.80f)),
+                        withAlpha(mix(surface, outline, 0.10f), (int) (a * 0.84f))},
                 new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
         canvas.drawRect(full, paint);
         paint.setShader(null);
+        paint.setAlpha(255);
 
         // 2) 边缘内折射环：贴边的一圈亮带（SDF 边缘压缩的视觉近似）。
         //    用"粗描边 + 模糊"模拟内向渐变，外圈更亮、往里化开。
