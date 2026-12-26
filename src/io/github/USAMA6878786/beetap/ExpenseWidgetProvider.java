@@ -12,6 +12,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Shader;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
 import android.graphics.RectF;
@@ -449,29 +450,86 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
         return b;
     }
 
+    /**
+     * 柔光玻璃材质（参考小米系统主题「柔光玻璃」）：竖排平行拉丝纹理 +
+     * 顶部柔光高光 + 底部轻微阴影 + 内描边。全程跟随 Monet 色板与用户透明度。
+     */
+    /**
+     * 柔光玻璃材质（参考小米系统主题「柔光玻璃」）：竖排平行拉丝纹理 +
+     * 顶部柔光高光 + 底部轻微阴影 + 内描边。全程跟随 Monet 色板与用户透明度。
+     */
     private static Bitmap roundedBg(Context context, int w, int h, int alpha,
                                     int surface, int outline) {
         int ww = Math.max(4, Math.min(w, 720));
         int hh = Math.max(4, Math.min(h, 720));
+        int a = Math.max(0, Math.min(255, alpha));
         Bitmap bmp = Bitmap.createBitmap(ww, hh, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bmp);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        // 参考 Android 12+ 小组件与 WidgetsHub 的 Material You 卡片：
-        // 圆角白底 + 顶部一层极淡高光渐变（近似"轻 elevation"），比纯平色更有质感，
-        // 但绝不渐变出彩 —— 小组件在桌面上要安静。
-        paint.setShader(new LinearGradient(0, 0, 0, hh,
-                new int[]{withAlpha(surface, alpha),
-                        withAlpha(mix(surface, outline, 0.25f), alpha)},
-                null, Shader.TileMode.CLAMP));
-        // 圆角贴近 Android 12+ 系统小组件半径（≤28dp），内边距足够避免内容被裁。
         float radius = Math.min(dp2px(context, 24), Math.min(ww, hh) / 2f);
-        canvas.drawRoundRect(new RectF(0, 0, ww, hh), radius, radius, paint);
-        // 1px 发丝描边：白卡在浅色壁纸上有一层干净的边界，不靠重阴影。
+
+        // 裁剪到圆角卡片内
+        Path path = new Path();
+        path.addRoundRect(new RectF(0, 0, ww, hh), radius, radius, Path.Direction.CW);
+        canvas.save();
+        canvas.clipPath(path);
+
+        // 1) 玻璃底色：顶部略亮 → 底部略深（柔光垂落感）
+        paint.setShader(new LinearGradient(0, 0, 0, hh,
+                new int[]{withAlpha(mix(surface, Color.WHITE, 0.35f), a),
+                        withAlpha(surface, a),
+                        withAlpha(mix(surface, outline, 0.30f), a)},
+                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRect(0, 0, ww, hh, paint);
         paint.setShader(null);
+
+        // 2) 拉丝纹理：极细竖纹、低对比（约 2.5dp 一拍、alpha 仅 10% 上下），
+        //    像玻璃里的细丝而不是百叶窗；太粗/太深会和文字抢视觉
+        float pitch = Math.max(3.5f, dp2px(context, 1) * 3.5f);
+        float rib = Math.max(0.8f, pitch * 0.26f);
+        int light = withAlpha(Color.WHITE, (int) (a * 0.40f));
+        int dark = withAlpha(mix(surface, outline, 0.6f), (int) (a * 0.30f));
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1f, dp2px(context, 1) * 0.6f));
-        paint.setColor(withAlpha(outline, alpha));
-        canvas.drawRoundRect(new RectF(0.6f, 0.6f, ww - 0.6f, hh - 0.6f), radius, radius, paint);
+        paint.setStrokeWidth(rib);
+        for (float x = -pitch; x < ww + pitch; x += pitch * 2f) {
+            paint.setColor(light);
+            canvas.drawLine(x, 0, x, hh, paint);
+            paint.setColor(dark);
+            canvas.drawLine(x + pitch, 0, x + pitch, hh, paint);
+        }
+        paint.setStyle(Paint.Style.FILL);
+
+        // 3) 顶部柔光：斜向高光带（玻璃反光）
+        LinearGradient sheen = new LinearGradient(0, 0, ww, hh * 0.55f,
+                new int[]{withAlpha(Color.WHITE, (int) (a * 0.42f)),
+                        withAlpha(Color.WHITE, (int) (a * 0.05f)),
+                        withAlpha(Color.WHITE, 0)},
+                new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP);
+        paint.setShader(sheen);
+        canvas.drawRect(0, 0, ww, hh * 0.55f, paint);
+        paint.setShader(null);
+
+        // 4) 底部柔和阴影：让卡片有一点"厚度"
+        LinearGradient bottom = new LinearGradient(0, hh * 0.72f, 0, hh,
+                new int[]{withAlpha(outline, 0),
+                        withAlpha(mix(outline, Color.BLACK, 0.28f), (int) (a * 0.22f))},
+                null, Shader.TileMode.CLAMP);
+        paint.setShader(bottom);
+        canvas.drawRect(0, hh * 0.72f, ww, hh, paint);
+        paint.setShader(null);
+
+        // 5) 内描边：上亮下暗的玻璃边线
+        paint.setStyle(Paint.Style.STROKE);
+        float sw = Math.max(1f, dp2px(context, 1) * 0.7f);
+        paint.setStrokeWidth(sw);
+        paint.setShader(new LinearGradient(0, 0, 0, hh,
+                new int[]{withAlpha(mix(outline, Color.WHITE, 0.55f), a),
+                        withAlpha(outline, a)},
+                null, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(new RectF(sw / 2f, sw / 2f, ww - sw / 2f, hh - sw / 2f),
+                radius, radius, paint);
+        paint.setShader(null);
+        canvas.restore();
         return bmp;
     }
 
