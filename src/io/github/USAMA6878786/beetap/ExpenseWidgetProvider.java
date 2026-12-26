@@ -13,6 +13,8 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.widget.RemoteViews;
 
 import java.text.DecimalFormat;
@@ -41,6 +43,18 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
 
     /** 点按刷新用的广播 action。 */
     static final String ACTION_REFRESH = "io.github.USAMA6878786.beetap.WIDGET_REFRESH";
+
+    /** 点眼睛图标：展示 / 隐藏金额。 */
+    static final String ACTION_EYE = "io.github.USAMA6878786.beetap.WIDGET_EYE";
+
+    /** 展示真实数字的时长（毫秒）。 */
+    static final long REVEAL_MS = 10_000L;
+
+    /** 隐藏占位符。 */
+    private static final String MASK = "****";
+
+    /** 自动隐藏定时器的代数，防止旧的定时器把新一轮展示提前关掉。 */
+    private static volatile long hideToken = 0L;
 
     /** 横向布局的宽度阈值（dp）。2 格约 110dp，3 格约 180dp，取中间偏保守。 */
     private static final int HORIZONTAL_MIN_WIDTH_DP = 180;
@@ -85,7 +99,8 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
         // APPWIDGET_UPDATE 等系统广播一律原样放行，免得校验出岔子把小组件弄成不刷新。
         // 校验只拒"确认识别出是陌生应用"的，任何不确定都放行（见 SenderGuard）。
         if (action != null
-                && (ACTION_REFRESH.equals(action) || Const.ACTION_WIDGET_PING.equals(action))
+                && (ACTION_REFRESH.equals(action) || ACTION_EYE.equals(action)
+                        || Const.ACTION_WIDGET_PING.equals(action))
                 && !SenderGuard.allow(this, context)) {
             return;
         }
@@ -94,11 +109,21 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
             // 点一下做两件事：后台刷新数字，并打开记账记录明细页
             refreshAll(context.getApplicationContext());
             openHostRecords(context.getApplicationContext());
+        } else if (ACTION_EYE.equals(action)) {
+            Context app = context.getApplicationContext();
+            boolean wasRevealed = WidgetPrefs.isRevealed(app);
+            long until = wasRevealed ? 0L : System.currentTimeMillis() + REVEAL_MS;
+            WidgetPrefs.setRevealUntil(app, until);
+            Logx.i("[widget] eye tapped -> " + (wasRevealed ? "立即隐藏" : "展示 10 秒"));
+            drawCachedAll(app);
+            if (!wasRevealed) {
+                scheduleAutoHide(app, until);
+            }
         } else if (Const.ACTION_WIDGET_PING.equals(action)) {
             // 宿主那边记账成功后的静默刷新：只更新数字，不打开任何界面。
-            // 因为这条是发给我们清单里声明的 receiver，即使本应用进程已被回收也能被唤起。
+            // 如果这次把金额刷变了，自动展示 10 秒再隐藏。
             Logx.i("[widget] host ping -> silent refresh (data changed)");
-            refreshAll(context.getApplicationContext());
+            refreshAll(context.getApplicationContext(), true);
         }
     }
 
@@ -146,6 +171,15 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
      * 数字是一样的，第二遍纯属白干。
      */
     static void refreshAll(final Context context) {
+        refreshAll(context, false);
+    }
+
+    /**
+     * 刷新所有小组件。
+     *
+     * @param revealOnChange true 时（仅"刚记完账"触发）：若金额确实变了，自动展示 10 秒后隐藏。
+     */
+    static void refreshAll(final Context context, final boolean revealOnChange) {
         long now = System.currentTimeMillis();
         if (now - lastRefreshAllAt < 400L) {
             Logx.i("[widget] 400ms 内刚刷过，跳过这次重复刷新");
@@ -162,9 +196,23 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
                     if (ids == null || ids.length == 0) {
                         return;
                     }
+                    boolean hadCache = WidgetPrefs.hasCache(context);
+                    double[] prev = WidgetPrefs.cached(context);
                     WidgetBridge.Data data = WidgetBridge.query(context, QUERY_TIMEOUT_MS);
                     if (data.received && data.ok) {
                         WidgetPrefs.cache(context, data.day, data.week, data.month, data.currency);
+                    }
+                    if (revealOnChange && data.received && data.ok) {
+                        boolean changed = hadCache
+                                && (Math.abs(prev[0] - data.day) > 0.0001
+                                    || Math.abs(prev[1] - data.week) > 0.0001
+                                    || Math.abs(prev[2] - data.month) > 0.0001);
+                        if (changed) {
+                            long until = System.currentTimeMillis() + REVEAL_MS;
+                            WidgetPrefs.setRevealUntil(context, until);
+                            Logx.i("[widget] 金额发生变动 → 自动展示 10 秒");
+                            scheduleAutoHide(context, until);
+                        }
                     }
                     for (int i = 0; i < ids.length; i++) {
                         draw(context, mgr, ids[i], mgr.getAppWidgetOptions(ids[i]),
@@ -223,6 +271,44 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
     /**
      * @param stale 仅用于日志标记（数据是否来自缓存）；数字颜色不再据此变化。
      */
+    /** 用缓存值重画所有小组件（不重查宿主，供眼睛开关与 10 秒到期使用）。 */
+    private static void drawCachedAll(Context app) {
+        try {
+            AppWidgetManager mgr = AppWidgetManager.getInstance(app);
+            int[] ids = mgr.getAppWidgetIds(
+                    new ComponentName(app, ExpenseWidgetProvider.class));
+            if (ids == null) {
+                return;
+            }
+            for (int i = 0; i < ids.length; i++) {
+                draw(app, mgr, ids[i], mgr.getAppWidgetOptions(ids[i]), true);
+            }
+        } catch (Throwable t) {
+            Logx.e("[widget] drawCachedAll failed", t);
+        }
+    }
+
+    /**
+     * 安排 10 秒后自动隐藏。
+     *
+     * <p>用主线程 Handler 即可：模块有常驻前台服务，进程不会在 10 秒内被回收。
+     * 用代数（token）防止"用户连点两次"时前一次定时器把后一次提前关掉。
+     */
+    private static void scheduleAutoHide(final Context app, final long until) {
+        final Context c = app.getApplicationContext();
+        final long token = ++hideToken;
+        new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                if (token != hideToken) {
+                    return;     // 新一轮展示已经接管
+                }
+                drawCachedAll(c);
+                Logx.i("[widget] 展示时间到，恢复星号隐藏");
+            }
+        }, Math.max(300L, until - System.currentTimeMillis() + 100L));
+    }
+
     private static void draw(Context context, AppWidgetManager manager, int id,
                             Bundle options, boolean stale) {
         try {
@@ -260,12 +346,17 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
             // 数字始终用正常深色：不再因为"蜜蜂记账没在跑/数据不是实时"而变灰。
             // 没有缓存时才显示「—」，但那也是正常颜色（灰字容易被误读成"出故障了"）。
             int color = Color.parseColor("#222222");
+            // 隐私模式：默认只显示星号，不泄露任何数字；仅在展示窗口里显示真实金额。
+            // 连"—"都不在隐藏时显示 —— 有缓存但藏起来时统一是星号，无缓存才显示占位横线。
+            boolean reveal = WidgetPrefs.isRevealed(context);
             views.setTextViewText(R.id.w_day_value,
-                    empty ? "—" : money(values[0], currency));
+                    reveal ? (empty ? "—" : money(values[0], currency)) : MASK);
             views.setTextViewText(R.id.w_week_value,
-                    empty ? "—" : money(values[1], currency));
+                    reveal ? (empty ? "—" : money(values[1], currency)) : MASK);
             views.setTextViewText(R.id.w_month_value,
-                    empty ? "—" : money(values[2], currency));
+                    reveal ? (empty ? "—" : money(values[2], currency)) : MASK);
+            views.setImageViewResource(R.id.w_eye,
+                    reveal ? R.drawable.ic_eye : R.drawable.ic_eye_off);
             views.setTextColor(R.id.w_day_value, color);
             views.setTextColor(R.id.w_week_value, color);
             views.setTextColor(R.id.w_month_value, color);
@@ -279,10 +370,16 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
             views.setOnClickPendingIntent(R.id.widget_root,
                     PendingIntent.getBroadcast(context, id, refresh, flags));
 
+            Intent eye = new Intent(context, ExpenseWidgetProvider.class);
+            eye.setAction(ACTION_EYE);
+            views.setOnClickPendingIntent(R.id.w_eye,
+                    PendingIntent.getBroadcast(context, 50000 + id, eye, flags));
+
             manager.updateAppWidget(id, views);
             Logx.i("[widget] drawn id=" + id + " " + widthDp + "x" + heightDp + "dp "
                     + (horizontal ? "horizontal" : "vertical")
-                    + (empty ? " (no data)" : (stale ? " (stale)" : "")));
+                    + (empty ? " (no data)" : (stale ? " (stale)" : ""))
+                    + (reveal ? " [显示]" : " [隐藏]"));
         } catch (Throwable t) {
             Logx.e("[widget] draw failed", t);
         }

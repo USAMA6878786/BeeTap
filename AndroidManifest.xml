@@ -126,6 +126,7 @@
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="io.github.USAMA6878786.beetap.WIDGET_REFRESH" />
                 <action android:name="io.github.USAMA6878786.beetap.WIDGET_PING" />
+                <action android:name="io.github.USAMA6878786.beetap.WIDGET_EYE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

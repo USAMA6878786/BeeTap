@@ -30,6 +30,7 @@ final class WidgetPrefs {
     private static final String K_CUR = "currency";
     private static final String K_TS = "cached_at";
     private static final String K_HAS = "has_cache";
+    private static final String K_REVEAL_UNTIL = "reveal_until";
 
     /** 默认完全不透明（用户要求"白底"，需要透明再自己往下调）。 */
     static final int DEFAULT_ALPHA = 255;
@@ -121,6 +122,27 @@ final class WidgetPrefs {
         } catch (Throwable t) {
             return new double[]{0d, 0d, 0d};
         }
+    }
+
+    /** 隐私模式：金额展示到什么时候（epoch 毫秒），0 表示不展示。 */
+    static long revealUntil(Context c) {
+        try {
+            return sp(c).getLong(K_REVEAL_UNTIL, 0L);
+        } catch (Throwable t) {
+            return 0L;
+        }
+    }
+
+    static void setRevealUntil(Context c, long until) {
+        try {
+            sp(c).edit().putLong(K_REVEAL_UNTIL, until).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 当前是否处于"展示真实数字"的 10 秒窗口里。 */
+    static boolean isRevealed(Context c) {
+        return System.currentTimeMillis() < revealUntil(c);
     }
 
     static String cachedCurrency(Context c) {

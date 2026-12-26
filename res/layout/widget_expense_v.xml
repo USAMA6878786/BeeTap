@@ -36,6 +36,15 @@
                 android:textColor="#8A8A8E"
                 android:textSize="10sp" />
 
+            <ImageView
+                android:id="@+id/w_eye"
+                android:layout_width="15dp"
+                android:layout_height="15dp"
+                android:layout_marginLeft="4dp"
+                android:clickable="true"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_eye_off" />
+
             <TextView
                 android:id="@+id/w_day_value"
                 android:layout_width="0dp"
@@ -48,6 +57,7 @@
                 android:textStyle="bold"
                 android:textColor="#222222"
                 android:textSize="12sp" />
+
         </LinearLayout>
 
         <LinearLayout
