@@ -16,6 +16,7 @@ import android.graphics.RectF;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.util.TypedValue;
 import android.os.Looper;
 import android.widget.RemoteViews;
 
@@ -59,7 +60,7 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
     private static volatile long hideToken = 0L;
 
     /** 横向布局的宽度阈值（dp）。2 格约 110dp，3 格约 180dp，取中间偏保守。 */
-    private static final int HORIZONTAL_MIN_WIDTH_DP = 180;
+    private static final int HORIZONTAL_MIN_WIDTH_DP = 210;
 
     private static final long QUERY_TIMEOUT_MS = 4000L;
 
@@ -339,6 +340,38 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
                     reveal ? (empty ? "—" : money(values[1], currency)) : MASK);
             views.setTextViewText(R.id.w_month_value,
                     reveal ? (empty ? "—" : money(values[2], currency)) : MASK);
+            // 横版三列平分宽度：列窄时按比例缩字号，避免 ¥34,399.76 被省略号截断
+            if (horizontal && widthDp < 280) {
+                float scale = Math.max(0.78f, (float) widthDp / 280f);
+                views.setTextViewTextSize(R.id.w_day_value,
+                        TypedValue.COMPLEX_UNIT_SP, 14f * scale);
+                views.setTextViewTextSize(R.id.w_week_value,
+                        TypedValue.COMPLEX_UNIT_SP, 12.5f * scale);
+                views.setTextViewTextSize(R.id.w_month_value,
+                        TypedValue.COMPLEX_UNIT_SP, 12.5f * scale);
+            }
+            // 横版三列平分宽度：列窄时按比例缩字号，避免 ¥34,399.76 被省略号截断
+            if (horizontal && widthDp < 280) {
+                float scale = Math.max(0.78f, (float) widthDp / 280f);
+                views.setTextViewTextSize(R.id.w_day_value,
+                        TypedValue.COMPLEX_UNIT_SP, 14f * scale);
+                views.setTextViewTextSize(R.id.w_week_value,
+                        TypedValue.COMPLEX_UNIT_SP, 12.5f * scale);
+                views.setTextViewTextSize(R.id.w_month_value,
+                        TypedValue.COMPLEX_UNIT_SP, 12.5f * scale);
+            }
+            if (!reveal) {
+                int maskColor = Color.parseColor("#9A9288");
+                views.setTextColor(R.id.w_day_value, maskColor);
+                views.setTextColor(R.id.w_week_value, maskColor);
+                views.setTextColor(R.id.w_month_value, maskColor);
+            }
+            if (!reveal) {
+                int maskColor = Color.parseColor("#9A9288");
+                views.setTextColor(R.id.w_day_value, maskColor);
+                views.setTextColor(R.id.w_week_value, maskColor);
+                views.setTextColor(R.id.w_month_value, maskColor);
+            }
             views.setImageViewResource(R.id.w_eye,
                     reveal ? R.drawable.ic_eye : R.drawable.ic_eye_off);
 
