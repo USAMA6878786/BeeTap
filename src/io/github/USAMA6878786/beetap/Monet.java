@@ -1,19 +1,24 @@
 package io.github.USAMA6878786.beetap;
 
+import android.app.WallpaperManager;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.os.Build;
 
 /**
- * Material You（Monet）动态取色。
+ * 壁纸取色（Monet）。
  *
- * <p>Android 12+ 把从壁纸提取的色板作为系统颜色资源暴露出来：
- * {@code android.R.color.system_accent1_0..1000}、
- * {@code system_neutral1_*}、{@code system_neutral2_*}。
- * 不需要 AndroidX / Material Components，直接 {@code getColor} 即可拿到
- * 与系统一致的动态色；再按深浅色模式映射到 M3 语义角色。
+ * <p><b>为什么不能直接用 android.R.color.system_accent1_*</b>：
+ * 2026-12-27 实测发现 HyperOS 把 {@code WallpaperManager.isColorExtracted} 置为 false，
+ * 系统根本没算壁纸色 —— {@code system_accent1_*} 是静态默认蓝，换不换壁纸都不变。
  *
- * <p>12 以下（或资源缺失）回退到模块自带的蜂蜜色板。
+ * <p>所以这里自己来：用 {@link WallpaperManager#getDrawable()} 拿壁纸位图，降采样后
+ * 按色相分桶、按饱和度加权选出主色，再按 M3 亮度阶梯生成整套配色
+ * （亮色/深色模式各一套）。壁纸 id 变化即重算。
  */
 final class Monet {
 
@@ -27,11 +32,21 @@ final class Monet {
     private static final int FALLBACK_ON_SURFACE_VARIANT = 0xFF514539;
     private static final int FALLBACK_OUTLINE_VARIANT = 0xFFD5C3B2;
 
-    static boolean available() {
-        return Build.VERSION.SDK_INT >= 31;
-    }
+    /** 缓存：壁纸 id + 深浅色 + 配色。壁纸变了就重算。 */
+    private static volatile int cachedKey = -1;
+    private static volatile int[] cached;
 
-    /** 是否处于系统深色模式。 */
+    // 槽位
+    private static final int I_BG = 0;
+    private static final int I_CONTAINER = 1;
+    private static final int I_PRIMARY = 2;
+    private static final int I_ON_PRIMARY = 3;
+    private static final int I_PC = 4;
+    private static final int I_ON_PC = 5;
+    private static final int I_ON_SURFACE = 6;
+    private static final int I_ON_SURFACE_VARIANT = 7;
+    private static final int I_OUTLINE_VARIANT = 8;
+
     private static boolean dark(Context c) {
         if (c == null) {
             return false;
@@ -40,75 +55,191 @@ final class Monet {
                 & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
 
-    private static int get(Context c, int resId, int fallback) {
-        if (!available() || c == null) {
-            return fallback;
-        }
+    private static int wallpaperId(Context c) {
         try {
-            return c.getColor(resId);
-        } catch (Throwable ignored) {
-            return fallback;
+            return WallpaperManager.getInstance(c).getWallpaperId(WallpaperManager.FLAG_SYSTEM);
+        } catch (Throwable t) {
+            return 0;
         }
     }
 
-    private static int accent(Context c, int lightTone, int darkTone, int fallback) {
-        return get(c, dark(c) ? darkTone : lightTone, fallback);
+    /** 取当前配色（必要时重算）。 */
+    private static int[] palette(Context c) {
+        if (c == null) {
+            return fallback();
+        }
+        int wid = wallpaperId(c);
+        int key = (wid * 31) ^ (dark(c) ? 1 : 0);
+        int[] p = cached;
+        if (p != null && key == cachedKey) {
+            return p;
+        }
+        p = extract(c);
+        if (p == null) {
+            p = fallback();
+        }
+        cached = p;
+        cachedKey = key;
+        return p;
     }
 
-    private static int neutral1(Context c, int lightTone, int darkTone, int fallback) {
-        return get(c, dark(c) ? darkTone : lightTone, fallback);
+    private static int[] fallback() {
+        return new int[]{
+                FALLBACK_BACKGROUND, FALLBACK_SURFACE, FALLBACK_PRIMARY, FALLBACK_ON_PRIMARY,
+                FALLBACK_PRIMARY_CONTAINER, FALLBACK_ON_PRIMARY_CONTAINER,
+                FALLBACK_ON_SURFACE, FALLBACK_ON_SURFACE_VARIANT, FALLBACK_OUTLINE_VARIANT};
     }
 
-    private static int neutral2(Context c, int lightTone, int darkTone, int fallback) {
-        return get(c, dark(c) ? darkTone : lightTone, fallback);
+    /** 从壁纸位图提取主色并生成整套配色；失败返回 null。 */
+    private static int[] extract(Context c) {
+        try {
+            WallpaperManager wm = WallpaperManager.getInstance(c);
+            if (wm == null) {
+                return null;
+            }
+            Drawable d = wm.getDrawable();
+            if (d == null) {
+                return null;
+            }
+            int dw = d.getIntrinsicWidth();
+            int dh = d.getIntrinsicHeight();
+            if (dw <= 0 || dh <= 0) {
+                return null;
+            }
+            // 缩到 64 宽的缩略图足够提色
+            int sw = 64;
+            int sh = Math.max(16, (int) (64L * dh / dw));
+            Bitmap bmp = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
+            Canvas cv = new Canvas(bmp);
+            d.setBounds(0, 0, sw, sh);
+            d.draw(cv);
+
+            // 按色相分 24 桶，用 饱和度 * 数量 加权选主色桶
+            float[] w = new float[24];
+            float[] hSum = new float[24];
+            float[] sSum = new float[24];
+            float[] lSum = new float[24];
+            float[] hsv = new float[3];
+            int total = 0;
+            for (int y = 0; y < sh; y++) {
+                for (int x = 0; x < sw; x++) {
+                    int px = bmp.getPixel(x, y);
+                    int a = Color.alpha(px);
+                    if (a < 128) {
+                        continue;
+                    }
+                    Color.RGBToHSV(Color.red(px), Color.green(px), Color.blue(px), hsv);
+                    total++;
+                    // 跳过近乎纯白/纯黑/纯灰的像素（它们不提供色相）
+                    if (hsv[1] < 0.12f || hsv[2] < 0.10f || hsv[2] > 0.97f) {
+                        continue;
+                    }
+                    int b = (int) (hsv[0] / 360f * 24f) % 24;
+                    w[b] += hsv[1];
+                    hSum[b] += hsv[0] * hsv[1];
+                    sSum[b] += hsv[1] * hsv[1];
+                    lSum[b] += hsv[2] * hsv[1];
+                }
+            }
+            bmp.recycle();
+            if (total == 0) {
+                return null;
+            }
+            int best = -1;
+            float bestW = 0f;
+            for (int i = 0; i < 24; i++) {
+                if (w[i] > bestW) {
+                    bestW = w[i];
+                    best = i;
+                }
+            }
+            if (best < 0 || bestW <= 0f) {
+                return null;
+            }
+            float hue = hSum[best] / w[best];
+            float sat = Math.min(1f, sSum[best] / w[best]);       // 平均饱和
+            float val = Math.min(1f, lSum[best] / w[best]);       // 平均明度
+            Logx.i("[monet] 壁纸取色 hue=" + (int) hue + " sat=" + String.format("%.2f", sat)
+                    + " val=" + String.format("%.2f", val) + " id=" + wallpaperId(c));
+
+            // 主色：给足饱和度（不然会显灰），明度按 M3 primary 取 0.42 左右
+            float pSat = clamp(sat * 0.95f + 0.18f, 0.32f, 0.72f);
+            boolean dark = dark(c);
+            if (!dark) {
+                int primary = hsl(hue, pSat, 0.42f);
+                int onPrimary = Color.WHITE;
+                int pc = hsl(hue, clamp(pSat * 0.75f, 0.20f, 0.55f), 0.88f);
+                int onPc = hsl(hue, clamp(pSat * 0.7f, 0.18f, 0.5f), 0.18f);
+                // 亮色：接近白、带一点壁纸色调（用户要的"亮色"）
+                int bg = hsl(hue, clamp(sat * 0.30f + 0.05f, 0.05f, 0.30f), 0.975f);
+                int container = hsl(hue, clamp(sat * 0.28f + 0.05f, 0.05f, 0.28f), 0.945f);
+                int onSurface = hsl(hue, 0.10f, 0.12f);
+                int onSurfaceVariant = hsl(hue, 0.10f, 0.40f);
+                int outline = hsl(hue, 0.10f, 0.82f);
+                return new int[]{bg, container, primary, onPrimary, pc, onPc,
+                        onSurface, onSurfaceVariant, outline};
+            } else {
+                int primary = hsl(hue, pSat, 0.74f);
+                int onPrimary = hsl(hue, pSat, 0.16f);
+                int pc = hsl(hue, clamp(pSat * 0.65f, 0.18f, 0.5f), 0.28f);
+                int onPc = hsl(hue, clamp(pSat * 0.6f, 0.15f, 0.45f), 0.85f);
+                int bg = hsl(hue, 0.14f, 0.10f);
+                int container = hsl(hue, 0.12f, 0.15f);
+                int onSurface = hsl(hue, 0.08f, 0.92f);
+                int onSurfaceVariant = hsl(hue, 0.08f, 0.74f);
+                int outline = hsl(hue, 0.10f, 0.32f);
+                return new int[]{bg, container, primary, onPrimary, pc, onPc,
+                        onSurface, onSurfaceVariant, outline};
+            }
+        } catch (Throwable t) {
+            return null;
+        }
     }
 
-    /** 页面底色 surface。 */
+    private static float clamp(float v, float lo, float hi) {
+        return Math.max(lo, Math.min(hi, v));
+    }
+
+    /** HSV(h in 0..360, s 0..1, v=l 0..1) → ARGB。 */
+    private static int hsl(float h, float s, float l) {
+        float[] hsv = new float[]{((h % 360f) + 360f) % 360f, s, l};
+        return Color.HSVToColor(hsv);
+    }
+
     static int background(Context c) {
-        return neutral1(c, android.R.color.system_neutral1_50,
-                android.R.color.system_neutral1_900, FALLBACK_BACKGROUND);
+        return palette(c)[I_BG];
     }
 
-    /** 卡片底色 surfaceContainer。 */
     static int surfaceContainer(Context c) {
-        return neutral1(c, android.R.color.system_neutral1_100,
-                android.R.color.system_neutral1_800, FALLBACK_SURFACE);
+        return palette(c)[I_CONTAINER];
     }
 
-    /** 品牌主色 primary。 */
     static int primary(Context c) {
-        return accent(c, android.R.color.system_accent1_600,
-                android.R.color.system_accent1_200, FALLBACK_PRIMARY);
+        return palette(c)[I_PRIMARY];
     }
 
     static int onPrimary(Context c) {
-        return neutral1(c, android.R.color.system_neutral1_50,
-                android.R.color.system_neutral1_900, FALLBACK_ON_PRIMARY);
+        return palette(c)[I_ON_PRIMARY];
     }
 
     static int primaryContainer(Context c) {
-        return accent(c, android.R.color.system_accent1_100,
-                android.R.color.system_accent1_700, FALLBACK_PRIMARY_CONTAINER);
+        return palette(c)[I_PC];
     }
 
     static int onPrimaryContainer(Context c) {
-        return accent(c, android.R.color.system_accent1_900,
-                android.R.color.system_accent1_100, FALLBACK_ON_PRIMARY_CONTAINER);
+        return palette(c)[I_ON_PC];
     }
 
     static int onSurface(Context c) {
-        return neutral1(c, android.R.color.system_neutral1_900,
-                android.R.color.system_neutral1_100, FALLBACK_ON_SURFACE);
+        return palette(c)[I_ON_SURFACE];
     }
 
     static int onSurfaceVariant(Context c) {
-        return neutral2(c, android.R.color.system_neutral2_500,
-                android.R.color.system_neutral2_300, FALLBACK_ON_SURFACE_VARIANT);
+        return palette(c)[I_ON_SURFACE_VARIANT];
     }
 
     static int outlineVariant(Context c) {
-        return neutral2(c, android.R.color.system_neutral2_200,
-                android.R.color.system_neutral2_700, FALLBACK_OUTLINE_VARIANT);
+        return palette(c)[I_OUTLINE_VARIANT];
     }
 
     private Monet() {
