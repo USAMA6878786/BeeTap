@@ -260,9 +260,9 @@ final class Monet {
             // 高斯模糊：3 次 box blur 近似。半径按卡片短边取约 1/14 —— 不能糊得太狠，
             // 不然玻璃里看不到壁纸的明暗起伏，就没有"透"的感觉
             blur3(crop, Math.max(4, Math.min(ww, hh) / 14));
-            // 白玻璃调色：降饱和 35% + 向白提亮 80% —— 接近系统白卡片的亮度，
-            // 但仍留一点壁纸的明暗与色调（通透感）
-            brightenGlass(crop, 0.35f, 0.80f);
+            // 白玻璃调色：降饱和 90% + 向白提亮 92% —— 去掉壁纸色调带来的偏暖/发灰，
+            // 只留浅淡的明暗纹理（干净的白玻璃），仍能看出背后壁纸的起伏
+            brightenGlass(crop, 0.90f, 0.92f);
             glassCacheBmp = crop;
             glassCacheTag = tag;
             return crop;

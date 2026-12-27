@@ -496,18 +496,23 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
             canvas.drawBitmap(glass, 0f, 0f, paint);
             paint.setAlpha(255);
 
-            // 2) 白色薄蒙层：上轻下略重 —— 白玻璃的"雾"，但不能压死壁纸的明暗
+            // 2) 白色薄蒙层：上轻下略重 —— 白玻璃的"雾"，但不能压死壁纸的明暗。
+            //    透明度设置 a 低于满值时，背后深色壁纸会透上来把卡片拉灰，
+            //    按透明度损失补等量白（loss*0.35），保持白净
+            int loss = Math.max(0, 255 - a);
+            int vTop = Math.min(255, (int) (a * 0.08f + loss * 0.35f));
+            int vBot = Math.min(255, (int) (a * 0.16f + loss * 0.35f));
             paint.setShader(new LinearGradient(0, 0, 0, hh,
-                    withAlpha(Color.WHITE, (int) (a * 0.10f)),
-                    withAlpha(Color.WHITE, (int) (a * 0.20f)),
+                    withAlpha(Color.WHITE, vTop),
+                    withAlpha(Color.WHITE, vBot),
                     Shader.TileMode.CLAMP));
             canvas.drawRect(0, 0, ww, hh, paint);
 
             // 3) 左上角镜面高光：玻璃通透的高光感
             paint.setShader(new RadialGradient(ww * 0.18f, 0f,
                     Math.max(ww, hh) * 0.85f,
-                    new int[]{withAlpha(Color.WHITE, (int) (a * 0.34f)),
-                            withAlpha(Color.WHITE, (int) (a * 0.10f)),
+                    new int[]{withAlpha(Color.WHITE, (int) (a * 0.30f)),
+                            withAlpha(Color.WHITE, (int) (a * 0.09f)),
                             withAlpha(Color.WHITE, 0)},
                     new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP));
             canvas.drawRect(0, 0, ww, hh, paint);
@@ -525,7 +530,7 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
         // 4) 底部内阴影（裁在圆角内，很淡）—— 托一点厚度，不能暗沉
         paint.setShader(new LinearGradient(0, hh * 0.74f, 0, hh,
                 withAlpha(Color.BLACK, 0),
-                withAlpha(Color.BLACK, (int) (a * 0.08f)),
+                withAlpha(Color.BLACK, (int) (a * 0.04f)),
                 Shader.TileMode.CLAMP));
         canvas.drawRect(0, hh * 0.74f, ww, hh, paint);
         canvas.restore();
