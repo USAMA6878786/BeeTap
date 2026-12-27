@@ -30,10 +30,7 @@
             android:baselineAligned="false">
 
             <TextView
-                android:shadowColor="#66000000"
-                android:shadowRadius="4"
-                android:shadowDy="1"
-android:id="@+id/w_day_label"
+                android:id="@+id/w_day_label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="今日支出"
@@ -42,10 +39,7 @@ android:id="@+id/w_day_label"
                 android:includeFontPadding="false" />
 
             <TextView
-                android:shadowColor="#66000000"
-                android:shadowRadius="4"
-                android:shadowDy="1"
-android:id="@+id/w_day_value"
+                android:id="@+id/w_day_value"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
@@ -77,10 +71,7 @@ android:id="@+id/w_day_value"
             android:baselineAligned="false">
 
             <TextView
-                android:shadowColor="#66000000"
-                android:shadowRadius="4"
-                android:shadowDy="1"
-android:id="@+id/w_week_label"
+                android:id="@+id/w_week_label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="本周支出"
@@ -89,10 +80,7 @@ android:id="@+id/w_week_label"
                 android:includeFontPadding="false" />
 
             <TextView
-                android:shadowColor="#66000000"
-                android:shadowRadius="4"
-                android:shadowDy="1"
-android:id="@+id/w_week_value"
+                android:id="@+id/w_week_value"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
@@ -115,10 +103,7 @@ android:id="@+id/w_week_value"
             android:baselineAligned="false">
 
             <TextView
-                android:shadowColor="#66000000"
-                android:shadowRadius="4"
-                android:shadowDy="1"
-android:id="@+id/w_month_label"
+                android:id="@+id/w_month_label"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="本月支出"
@@ -127,10 +112,7 @@ android:id="@+id/w_month_label"
                 android:includeFontPadding="false" />
 
             <TextView
-                android:shadowColor="#66000000"
-                android:shadowRadius="4"
-                android:shadowDy="1"
-android:id="@+id/w_month_value"
+                android:id="@+id/w_month_value"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
