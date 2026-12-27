@@ -317,12 +317,15 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
                     horizontal ? R.layout.widget_expense_h : R.layout.widget_expense_v);
 
             int alpha = WidgetPrefs.alpha(context, id);
-            int surface = Monet.background(context);
-            int outline = Monet.outlineVariant(context);
+            int baseSurface = Monet.background(context);
+            int accent = Monet.primary(context);
+            // 让 Monet 可见：卡片底色混入 10% 主色（带壁纸色调），
+            // 隐藏圆点用主色而非中性灰 —— 否则整个小组件看着像一张白纸。
+            int surface = mix(baseSurface, accent, 0.10f);
+            int outline = mix(Monet.outlineVariant(context), accent, 0.18f);
             int onSurface = Monet.onSurface(context);
             int onSurfaceVariant = Monet.onSurfaceVariant(context);
-            int accent = Monet.primary(context);
-            int mask = mix(onSurfaceVariant, surface, 0.45f);
+            int mask = mix(accent, surface, 0.35f);
             int[] size = bitmapSize(context, widthDp, heightDp);
             Bitmap bg = null;
             try {
