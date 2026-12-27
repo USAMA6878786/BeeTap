@@ -261,6 +261,16 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
     /**
      * @param stale 仅用于日志标记（数据是否来自缓存）；数字颜色不再据此变化。
      */
+    /** 给 GlassPos 用：位置变了以后按缓存数据立即重画指定的小组件。 */
+    static void redraw(Context ctx, int id) {
+        try {
+            AppWidgetManager mgr = AppWidgetManager.getInstance(ctx);
+            draw(ctx, mgr, id, mgr.getAppWidgetOptions(id), true);
+        } catch (Throwable t) {
+            Logx.w("[widget] redraw failed: " + t.getMessage());
+        }
+    }
+
     /** 用缓存值重画所有小组件（不重查宿主，供眼睛开关与 10 秒到期使用）。 */
     private static void drawCachedAll(Context app) {
         try {
@@ -329,7 +339,8 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
             int[] size = bitmapSize(context, widthDp, heightDp);
             Bitmap bg = null;
             try {
-                bg = roundedBg(context, size[0], size[1], alpha, surface, outline);
+                GlassPos.refreshAsync(context, id);
+                bg = roundedBg(context, size[0], size[1], alpha, surface, outline, id);
             } catch (Throwable t) {
                 Logx.w("[widget] bitmap bg failed, falling back to flat color: " + t.getMessage());
             }
@@ -453,21 +464,16 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
     }
 
     /**
-     * 卡片背景：底色 + 外缘受光亮边 + 底部内阴影（取消描边线）。
+     * 卡片背景：磨砂玻璃底（透出壁纸色）+ 磨砂蒙层 + 外缘双角亮边 + 底部内阴影。
      *
-     * <p>光影思路：光从上方打下来 —— 顶边最亮，向两侧中段渐弱但仍在（左右都有亮边），
-     * 到底边只剩很弱的一圈反光；底部内侧压一道柔和暗影托出厚度。亮边贴最外沿
-     * （不再另画 outline 描边线），边缘完全由亮边 + 阴影塑造。
-     */
-    /**
-     * 卡片背景：底色 + 外缘受光亮边 + 底部内阴影（取消描边线）。
+     * <p>玻璃思路：卡片自身不带固有色 —— 底图是把壁纸按卡片比例裁出的一块做重度模糊 +
+     * 马赛克色块，上面只叠一层乳白（暗色模式为深色）半透明蒙层压平壁纸对比度、托住文字。
      *
-     * <p>光影思路：光从上方打下来 —— 顶边最亮，向两侧中段渐弱但仍在（左右都有亮边），
-     * 到底边只剩很弱的一圈反光；底部内侧压一道柔和暗影托出厚度。亮边贴最外沿
-     * （不再另画 outline 描边线），边缘完全由亮边 + 阴影塑造。
+     * <p>光影思路：左上角、右下角两处受光最亮，沿外缘向中间逐渐变暗（合理过渡）；
+     * 底部内侧压一道柔和暗影托出厚度。不再另画 outline 描边线，边缘完全由亮边 + 阴影塑造。
      */
     private static Bitmap roundedBg(Context context, int w, int h, int alpha,
-                                    int surface, int outline) {
+                                    int surface, int outline, int appId) {
         int ww = Math.max(4, Math.min(w, 720));
         int hh = Math.max(4, Math.min(h, 720));
         int a = Math.max(0, Math.min(255, alpha));
@@ -476,19 +482,51 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         float radius = Math.min(dp2px(context, 24), Math.min(ww, hh) / 2f);
         RectF full = new RectF(0, 0, ww, hh);
-
-        // 1) 底色：上略亮 → 下略深（提供一点体积感）
-        paint.setShader(new LinearGradient(0, 0, 0, hh,
-                new int[]{withAlpha(surface, a),
-                        withAlpha(mix(surface, outline, 0.22f), a)},
-                null, Shader.TileMode.CLAMP));
-        canvas.drawRoundRect(full, radius, radius, paint);
-
-        // 2) 底部内阴影（裁在圆角内），从下往上淡出 —— 托出卡片厚度
         Path clip = new Path();
         clip.addRoundRect(full, radius, radius, Path.Direction.CW);
+
         canvas.save();
         canvas.clipPath(clip);
+
+        // 1) 底：优先磨砂玻璃（透出壁纸色，自身无色）；拿不到壁纸时回退中性色底
+        Bitmap glass = null;
+        try {
+            glass = Monet.glassBackdrop(context, ww, hh, appId);
+        } catch (Throwable t) {
+            glass = null;
+        }
+        if (glass != null) {
+            paint.setShader(null);
+            paint.setAlpha(a);
+            canvas.drawBitmap(glass, 0f, 0f, paint);
+            paint.setAlpha(255);
+
+            // 2) 磨砂蒙层：亮色用乳白、暗色用深色，上略亮下略沉
+            //    —— 压平壁纸对比度，让文字在任何壁纸上都能看清
+            boolean dark = Monet.isDark(context);
+            int veilTop;
+            int veilBot;
+            if (dark) {
+                veilTop = withAlpha(mix(surface, Color.WHITE, 0.08f), (int) (a * 0.42f));
+                veilBot = withAlpha(mix(surface, Color.BLACK, 0.28f), (int) (a * 0.58f));
+            } else {
+                veilTop = withAlpha(Color.WHITE, (int) (a * 0.32f));
+                veilBot = withAlpha(mix(Color.WHITE, outline, 0.45f), (int) (a * 0.46f));
+            }
+            paint.setShader(new LinearGradient(0, 0, 0, hh,
+                    veilTop, veilBot, Shader.TileMode.CLAMP));
+            canvas.drawRect(0, 0, ww, hh, paint);
+            paint.setShader(null);
+        } else {
+            paint.setShader(new LinearGradient(0, 0, 0, hh,
+                    new int[]{withAlpha(surface, a),
+                            withAlpha(mix(surface, outline, 0.22f), a)},
+                    null, Shader.TileMode.CLAMP));
+            canvas.drawRect(0, 0, ww, hh, paint);
+            paint.setShader(null);
+        }
+
+        // 3) 底部内阴影（裁在圆角内），从下往上淡出 —— 托出卡片厚度
         paint.setShader(new LinearGradient(0, hh * 0.70f, 0, hh,
                 new int[]{withAlpha(outline, 0),
                         withAlpha(mix(outline, Color.BLACK, 0.35f), (int) (a * 0.22f))},
@@ -496,7 +534,7 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
         canvas.drawRect(0, hh * 0.70f, ww, hh, paint);
         canvas.restore();
 
-        // 3) 外缘亮边：贴最外沿（不再是描边线）。
+        // 4) 外缘亮边：贴最外沿（不再是描边线）。
         //    光影：左上角、右下角两处受光最亮，沿边向中间逐渐变暗（合理过渡）。
         //    单个线性渐变做不到"两个对角亮、另两个对角暗"（会把右上左下也照亮），
         //    所以用两个角各一个径向高光叠在同一条描边上。

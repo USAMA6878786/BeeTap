@@ -6,6 +6,9 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 
@@ -90,8 +93,8 @@ final class Monet {
                 FALLBACK_ON_SURFACE, FALLBACK_ON_SURFACE_VARIANT, FALLBACK_OUTLINE_VARIANT};
     }
 
-    /** 读壁纸位图（64px 宽缩略图）。先试 WallpaperManager，权限被拒时用 root 拷系统壁纸文件。 */
-    private static Bitmap loadWallpaperSmall(Context c) {
+    /** 读整张壁纸位图。先试 WallpaperManager，权限被拒时用 root 拷系统壁纸文件。 */
+    private static Bitmap loadWallpaperFull(Context c) {
         Bitmap full = null;
         try {
             Drawable d = WallpaperManager.getInstance(c).getDrawable();
@@ -119,6 +122,12 @@ final class Monet {
             } catch (Throwable t) {
             }
         }
+        return full;
+    }
+
+    /** 读壁纸位图（64px 宽缩略图），供取色用。 */
+    private static Bitmap loadWallpaperSmall(Context c) {
+        Bitmap full = loadWallpaperFull(c);
         if (full == null) {
             return null;
         }
@@ -129,6 +138,211 @@ final class Monet {
             full.recycle();
         }
         return small;
+    }
+
+    /** 壁纸底图（按屏幕比例 cover 后的 480px 宽版本），玻璃卡片用。壁纸 id 变化才重载。 */
+    private static volatile Bitmap wallBaseCache;
+    private static volatile int wallBaseKey = -1;
+
+    private static Bitmap wallBase(Context c) {
+        int wid = wallpaperId(c);
+        Bitmap b = wallBaseCache;
+        if (b != null && wid == wallBaseKey) {
+            return b;
+        }
+        Bitmap full = loadWallpaperFull(c);
+        if (full == null) {
+            return null;
+        }
+        int fw = Math.max(1, full.getWidth());
+        int fh = Math.max(1, full.getHeight());
+        int sw = 1080;
+        int sh = 2400;
+        try {
+            android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
+            sw = Math.max(1, dm.widthPixels);
+            sh = Math.max(1, dm.heightPixels);
+        } catch (Throwable ignored) {
+        }
+        // 壁纸在桌面上是 cover 缩放（铺满屏幕、居中裁掉多出来的边）
+        float cover = Math.max((float) sw / fw, (float) sh / fh);
+        int visW = Math.max(1, Math.min(fw, Math.round(sw / cover)));
+        int visH = Math.max(1, Math.min(fh, Math.round(sh / cover)));
+        int ox = (fw - visW) / 2;
+        int oy = (fh - visH) / 2;
+        int bw = 480;
+        int bh = Math.max(60, Math.round(bw * (float) visH / visW));
+        Bitmap scaled = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888);
+        Canvas cv = new Canvas(scaled);
+        Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+        cv.drawBitmap(full, new Rect(ox, oy, ox + visW, oy + visH),
+                new RectF(0f, 0f, bw, bh), p);
+        full.recycle();
+        wallBaseCache = scaled;
+        wallBaseKey = wid;
+        return scaled;
+    }
+
+    /** 磨砂玻璃底图缓存（按 壁纸id + 卡片尺寸 + 位置）。尺寸/位置不变时复用同一张。 */
+    private static volatile Bitmap glassCacheBmp;
+    private static volatile String glassCacheTag = "";
+
+    /**
+     * 磨砂玻璃卡片底图：取卡片在桌面上「真实位置」（GlassPos 量出来的屏幕 bounds）
+     * 对应的那块壁纸，做高斯模糊（3 次 box blur 近似），自身不带任何固有色。
+     *
+     * <p>卡片挪到别处 → GlassPos 量到新位置 → tag 变了自动重裁重糊。
+     *
+     * @param appId 桌面小组件 id（用来查 GlassPos 缓存的位置）
+     * @return w×h 的位图；拿不到壁纸时返回 null（调用方回退纯色底）
+     */
+    static Bitmap glassBackdrop(Context c, int w, int h, int appId) {
+        if (c == null || w < 4 || h < 4) {
+            return null;
+        }
+        int ww = Math.min(w, 720);
+        int hh = Math.min(h, 720);
+        int[] b = GlassPos.cached(c, appId);
+        String bTag = (b == null) ? "none" : (b[0] + "," + b[1] + "," + b[2] + "," + b[3]);
+        String tag = wallpaperId(c) + ":" + ww + "x" + hh + ":" + bTag;
+        Bitmap cached = glassCacheBmp;
+        if (cached != null && tag.equals(glassCacheTag)) {
+            return cached;
+        }
+        try {
+            Bitmap base = wallBase(c);
+            if (base == null) {
+                return null;
+            }
+            int bw = base.getWidth();
+            int bh = base.getHeight();
+            int sw = 1080;
+            int sh = 2400;
+            try {
+                android.util.DisplayMetrics dm = c.getResources().getDisplayMetrics();
+                sw = Math.max(1, dm.widthPixels);
+                sh = Math.max(1, dm.heightPixels);
+            } catch (Throwable ignored) {
+            }
+            float sx = (float) bw / sw;
+            float sy = (float) bh / sh;
+            RectF src = new RectF();
+            if (b != null) {
+                src.set(b[0] * sx, b[1] * sy, b[2] * sx, b[3] * sy);
+            } else {
+                // 还没量到位置时的兜底：屏幕中部偏下的同比例区域
+                float cw = sw * 0.42f;
+                float ch = cw * hh / ww;
+                float cx = sw * 0.5f;
+                float cy = sh * 0.52f;
+                src.set((cx - cw / 2f) * sx, (cy - ch / 2f) * sy,
+                        (cx + cw / 2f) * sx, (cy + ch / 2f) * sy);
+            }
+            src.intersect(0f, 0f, bw, bh);
+            if (src.width() < 2f || src.height() < 2f) {
+                return null;
+            }
+            Bitmap crop = Bitmap.createBitmap(ww, hh, Bitmap.Config.ARGB_8888);
+            Canvas cc = new Canvas(crop);
+            Paint pp = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
+            Rect srcI = new Rect(
+                    Math.max(0, Math.min(bw - 1, Math.round(src.left))),
+                    Math.max(0, Math.min(bh - 1, Math.round(src.top))),
+                    Math.max(1, Math.min(bw, Math.round(src.right))),
+                    Math.max(1, Math.min(bh, Math.round(src.bottom))));
+            if (srcI.right <= srcI.left) {
+                srcI.right = Math.min(bw, srcI.left + 1);
+            }
+            if (srcI.bottom <= srcI.top) {
+                srcI.bottom = Math.min(bh, srcI.top + 1);
+            }
+            cc.drawBitmap(base, srcI, new RectF(0f, 0f, ww, hh), pp);
+            // 高斯模糊：3 次 box blur 近似（半径按卡片短边取，约 1/9）
+            blur3(crop, Math.max(4, Math.min(ww, hh) / 9));
+            // 向白色轻提亮 8%：文字在深色壁纸上也稳，色相仍是壁纸本色
+            new Canvas(crop).drawColor(Color.argb(20, 255, 255, 255));
+            glassCacheBmp = crop;
+            glassCacheTag = tag;
+            return crop;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 3 次 box blur ≈ 高斯模糊（就地处理 ARGB 位图）。 */
+    private static void blur3(Bitmap bmp, int radius) {
+        int w = bmp.getWidth();
+        int h = bmp.getHeight();
+        int r = Math.max(1, Math.min(radius, Math.min(w, h) / 3));
+        int[] pix = new int[w * h];
+        bmp.getPixels(pix, 0, w, 0, 0, w, h);
+        int[] tmp = new int[w * h];
+        for (int pass = 0; pass < 3; pass++) {
+            blurH(pix, tmp, w, h, r);
+            blurV(tmp, pix, w, h, r);
+        }
+        bmp.setPixels(pix, 0, w, 0, 0, w, h);
+    }
+
+    private static void blurH(int[] src, int[] dst, int w, int h, int r) {
+        int win = 2 * r + 1;
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            int sr = 0, sg = 0, sb = 0;
+            for (int i = -r; i <= r; i++) {
+                int c = src[row + clampI(i, 0, w - 1)];
+                sr += (c >> 16) & 0xFF;
+                sg += (c >> 8) & 0xFF;
+                sb += c & 0xFF;
+            }
+            for (int x = 0; x < w; x++) {
+                dst[row + x] = 0xFF000000
+                        | ((sr / win) << 16) | ((sg / win) << 8) | (sb / win);
+                int co = src[row + clampI(x - r, 0, w - 1)];
+                int ci = src[row + clampI(x + r + 1, 0, w - 1)];
+                sr += ((ci >> 16) & 0xFF) - ((co >> 16) & 0xFF);
+                sg += ((ci >> 8) & 0xFF) - ((co >> 8) & 0xFF);
+                sb += (ci & 0xFF) - (co & 0xFF);
+            }
+        }
+    }
+
+    private static void blurV(int[] src, int[] dst, int w, int h, int r) {
+        int win = 2 * r + 1;
+        for (int x = 0; x < w; x++) {
+            int sr = 0, sg = 0, sb = 0;
+            for (int i = -r; i <= r; i++) {
+                int c = src[clampI(i, 0, h - 1) * w + x];
+                sr += (c >> 16) & 0xFF;
+                sg += (c >> 8) & 0xFF;
+                sb += c & 0xFF;
+            }
+            for (int y = 0; y < h; y++) {
+                dst[y * w + x] = 0xFF000000
+                        | ((sr / win) << 16) | ((sg / win) << 8) | (sb / win);
+                int co = src[clampI(y - r, 0, h - 1) * w + x];
+                int ci = src[clampI(y + r + 1, 0, h - 1) * w + x];
+                sr += ((ci >> 16) & 0xFF) - ((co >> 16) & 0xFF);
+                sg += ((ci >> 8) & 0xFF) - ((co >> 8) & 0xFF);
+                sb += (ci & 0xFF) - (co & 0xFF);
+            }
+        }
+    }
+
+    private static int clampI(int v, int lo, int hi) {
+        return v < lo ? lo : (v > hi ? hi : v);
+    }
+
+    private static int dp2px(Context c, int dp) {
+        try {
+            return (int) (dp * c.getResources().getDisplayMetrics().density + 0.5f);
+        } catch (Throwable t) {
+            return dp;
+        }
+    }
+
+    static boolean isDark(Context c) {
+        return dark(c);
     }
 
     /** 从壁纸位图提取主色并生成整套配色；失败返回 null。 */
