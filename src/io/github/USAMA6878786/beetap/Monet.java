@@ -171,8 +171,8 @@ final class Monet {
                 int pc = hsl(hue, clamp(pSat * 0.75f, 0.20f, 0.55f), 0.88f);
                 int onPc = hsl(hue, clamp(pSat * 0.7f, 0.18f, 0.5f), 0.18f);
                 // 亮色：接近白、带一点壁纸色调（用户要的"亮色"）
-                int bg = hsl(hue, clamp(sat * 0.30f + 0.05f, 0.05f, 0.30f), 0.955f);
-                int container = hsl(hue, clamp(sat * 0.28f + 0.05f, 0.05f, 0.28f), 0.92f);
+                int bg = hsl(hue, clamp(sat * 0.30f + 0.05f, 0.05f, 0.30f), 0.975f);
+                int container = hsl(hue, clamp(sat * 0.28f + 0.05f, 0.05f, 0.28f), 0.945f);
                 int onSurface = hsl(hue, 0.10f, 0.12f);
                 int onSurfaceVariant = hsl(hue, 0.10f, 0.40f);
                 int outline = hsl(hue, 0.10f, 0.82f);

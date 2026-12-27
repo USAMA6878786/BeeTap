@@ -478,17 +478,16 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
 
         // 反光亮边（参考桌面时钟小组件）：沿圆角一条细亮线，左上亮 → 右下渐隐，
         // 模拟玻璃边缘受光；克制一点，不要做成整圈白描边。
-        float rim = Math.max(1.5f, dp2px(context, 1) * 1.7f);
+        float rim = Math.max(1.2f, dp2px(context, 1) * 1.25f);
         float inset = rim / 2f + sw * 0.5f;
         float rimR = Math.max(0f, radius - inset);
         paint.setStrokeWidth(rim);
         paint.setShader(new LinearGradient(0, 0, ww, hh,
-                new int[]{withAlpha(Color.WHITE, alpha),
-                        withAlpha(Color.WHITE, (int) (alpha * 0.92f)),
-                        withAlpha(Color.WHITE, (int) (alpha * 0.55f)),
-                        withAlpha(Color.WHITE, (int) (alpha * 0.16f)),
+                new int[]{withAlpha(Color.WHITE, (int) (alpha * 0.95f)),
+                        withAlpha(Color.WHITE, (int) (alpha * 0.42f)),
+                        withAlpha(Color.WHITE, (int) (alpha * 0.08f)),
                         withAlpha(Color.WHITE, 0)},
-                new float[]{0f, 0.22f, 0.45f, 0.68f, 0.88f}, Shader.TileMode.CLAMP));
+                new float[]{0f, 0.28f, 0.60f, 1f}, Shader.TileMode.CLAMP));
         canvas.drawRoundRect(new RectF(inset, inset, ww - inset, hh - inset),
                 rimR, rimR, paint);
         paint.setShader(null);
