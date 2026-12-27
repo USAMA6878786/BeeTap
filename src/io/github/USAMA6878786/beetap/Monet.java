@@ -188,30 +188,32 @@ final class Monet {
             float val = Math.min(1f, lSum[best] / w[best]);
 
             // 主色：给足饱和度，明度按 M3 primary 取 0.42 左右
-            float pSat = clamp(sat * 0.95f + 0.18f, 0.32f, 0.72f);
+            float pSat = clamp(sat * 0.90f + 0.12f, 0.30f, 0.55f);
             boolean dark = dark(c);
             if (!dark) {
+                // 底色接近中性白（饱和度只有 3~4%），只留极淡的壁纸色调；
+                // 彩色只放在 primary 上，避免整页被染成一片（用户反馈糊掉）
                 int primary = hsl(hue, pSat, 0.42f);
                 int onPrimary = Color.WHITE;
-                int pc = hsl(hue, clamp(pSat * 0.75f, 0.20f, 0.55f), 0.88f);
-                int onPc = hsl(hue, clamp(pSat * 0.7f, 0.18f, 0.5f), 0.18f);
-                int bg = hsl(hue, clamp(sat * 0.30f + 0.05f, 0.05f, 0.30f), 0.950f);
-                int container = hsl(hue, clamp(sat * 0.28f + 0.05f, 0.05f, 0.28f), 0.915f);
-                int onSurface = hsl(hue, 0.10f, 0.12f);
-                int onSurfaceVariant = hsl(hue, 0.10f, 0.40f);
-                int outline = hsl(hue, 0.10f, 0.82f);
+                int pc = hsl(hue, clamp(pSat * 0.60f, 0.15f, 0.35f), 0.90f);
+                int onPc = hsl(hue, clamp(pSat * 0.60f, 0.12f, 0.30f), 0.20f);
+                int bg = hsl(hue, 0.035f, 0.985f);
+                int container = hsl(hue, 0.035f, 0.955f);
+                int onSurface = hsl(hue, 0.05f, 0.13f);
+                int onSurfaceVariant = hsl(hue, 0.05f, 0.42f);
+                int outline = hsl(hue, 0.05f, 0.84f);
                 return new int[]{bg, container, primary, onPrimary, pc, onPc,
                         onSurface, onSurfaceVariant, outline};
             } else {
                 int primary = hsl(hue, pSat, 0.74f);
-                int onPrimary = hsl(hue, pSat, 0.16f);
-                int pc = hsl(hue, clamp(pSat * 0.65f, 0.18f, 0.5f), 0.28f);
-                int onPc = hsl(hue, clamp(pSat * 0.6f, 0.15f, 0.45f), 0.85f);
-                int bg = hsl(hue, 0.14f, 0.10f);
-                int container = hsl(hue, 0.12f, 0.15f);
-                int onSurface = hsl(hue, 0.08f, 0.92f);
-                int onSurfaceVariant = hsl(hue, 0.08f, 0.74f);
-                int outline = hsl(hue, 0.10f, 0.32f);
+                int onPrimary = hsl(hue, pSat * 0.8f, 0.16f);
+                int pc = hsl(hue, clamp(pSat * 0.60f, 0.15f, 0.35f), 0.30f);
+                int onPc = hsl(hue, clamp(pSat * 0.50f, 0.10f, 0.30f), 0.85f);
+                int bg = hsl(hue, 0.06f, 0.09f);
+                int container = hsl(hue, 0.05f, 0.14f);
+                int onSurface = hsl(hue, 0.04f, 0.92f);
+                int onSurfaceVariant = hsl(hue, 0.04f, 0.74f);
+                int outline = hsl(hue, 0.05f, 0.30f);
                 return new int[]{bg, container, primary, onPrimary, pc, onPc,
                         onSurface, onSurfaceVariant, outline};
             }
