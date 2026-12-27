@@ -12,6 +12,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Shader;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
 import android.graphics.RectF;
@@ -450,29 +451,66 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
         return b;
     }
 
+    /**
+     * 卡片背景：底色 + 外缘受光亮边 + 底部内阴影（取消描边线）。
+     *
+     * <p>光影思路：光从上方打下来 —— 顶边最亮，向两侧中段渐弱但仍在（左右都有亮边），
+     * 到底边只剩很弱的一圈反光；底部内侧压一道柔和暗影托出厚度。亮边贴最外沿
+     * （不再另画 outline 描边线），边缘完全由亮边 + 阴影塑造。
+     */
+    /**
+     * 卡片背景：底色 + 外缘受光亮边 + 底部内阴影（取消描边线）。
+     *
+     * <p>光影思路：光从上方打下来 —— 顶边最亮，向两侧中段渐弱但仍在（左右都有亮边），
+     * 到底边只剩很弱的一圈反光；底部内侧压一道柔和暗影托出厚度。亮边贴最外沿
+     * （不再另画 outline 描边线），边缘完全由亮边 + 阴影塑造。
+     */
     private static Bitmap roundedBg(Context context, int w, int h, int alpha,
                                     int surface, int outline) {
         int ww = Math.max(4, Math.min(w, 720));
         int hh = Math.max(4, Math.min(h, 720));
+        int a = Math.max(0, Math.min(255, alpha));
         Bitmap bmp = Bitmap.createBitmap(ww, hh, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bmp);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        // 参考 Android 12+ 小组件与 WidgetsHub 的 Material You 卡片：
-        // 圆角白底 + 顶部一层极淡高光渐变（近似"轻 elevation"），比纯平色更有质感，
-        // 但绝不渐变出彩 —— 小组件在桌面上要安静。
-        paint.setShader(new LinearGradient(0, 0, 0, hh,
-                new int[]{withAlpha(surface, alpha),
-                        withAlpha(mix(surface, outline, 0.25f), alpha)},
-                null, Shader.TileMode.CLAMP));
-        // 圆角贴近 Android 12+ 系统小组件半径（≤28dp），内边距足够避免内容被裁。
         float radius = Math.min(dp2px(context, 24), Math.min(ww, hh) / 2f);
-        canvas.drawRoundRect(new RectF(0, 0, ww, hh), radius, radius, paint);
-        // 1px 发丝描边：白卡在浅色壁纸上有一层干净的边界，不靠重阴影。
-        paint.setShader(null);
+        RectF full = new RectF(0, 0, ww, hh);
+
+        // 1) 底色：上略亮 → 下略深（提供一点体积感）
+        paint.setShader(new LinearGradient(0, 0, 0, hh,
+                new int[]{withAlpha(surface, a),
+                        withAlpha(mix(surface, outline, 0.22f), a)},
+                null, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(full, radius, radius, paint);
+
+        // 2) 底部内阴影（裁在圆角内），从下往上淡出 —— 托出卡片厚度
+        Path clip = new Path();
+        clip.addRoundRect(full, radius, radius, Path.Direction.CW);
+        canvas.save();
+        canvas.clipPath(clip);
+        paint.setShader(new LinearGradient(0, hh * 0.70f, 0, hh,
+                new int[]{withAlpha(outline, 0),
+                        withAlpha(mix(outline, Color.BLACK, 0.35f), (int) (a * 0.22f))},
+                null, Shader.TileMode.CLAMP));
+        canvas.drawRect(0, hh * 0.70f, ww, hh, paint);
+        canvas.restore();
+
+        // 3) 外缘亮边：贴最外沿（不再是描边线），垂直渐变让左右两侧都有受光
+        float rim = Math.max(1.4f, dp2px(context, 1) * 1.7f);
+        float inset = rim / 2f;
+        float rimR = Math.max(0f, radius - inset);
         paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(Math.max(1f, dp2px(context, 1) * 0.6f));
-        paint.setColor(withAlpha(outline, alpha));
-        canvas.drawRoundRect(new RectF(0.6f, 0.6f, ww - 0.6f, hh - 0.6f), radius, radius, paint);
+        paint.setStrokeWidth(rim);
+        paint.setShader(new LinearGradient(0, 0, 0, hh,
+                new int[]{withAlpha(Color.WHITE, a),
+                        withAlpha(Color.WHITE, (int) (a * 0.88f)),
+                        withAlpha(Color.WHITE, (int) (a * 0.58f)),
+                        withAlpha(Color.WHITE, (int) (a * 0.34f)),
+                        withAlpha(Color.WHITE, (int) (a * 0.22f))},
+                new float[]{0f, 0.25f, 0.55f, 0.80f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(new RectF(inset, inset, ww - inset, hh - inset),
+                rimR, rimR, paint);
+        paint.setShader(null);
         return bmp;
     }
 
