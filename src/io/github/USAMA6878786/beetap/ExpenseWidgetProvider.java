@@ -329,10 +329,10 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
                     horizontal ? R.layout.widget_expense_h : R.layout.widget_expense_v);
 
             int alpha = WidgetPrefs.alpha(context, id);
-            // 小部件卡片不再用 Monet 取色：固定白色玻璃 + 中性文字色（深浅模式一样）
-            int onSurface = 0xFF1C1C1E;        // 数值：近黑
-            int onSurfaceVariant = 0xFF6E6E73; // 标签 / 眼睛图标：中灰
-            int mask = 0xFFAEAEB2;             // 隐藏时的星号：浅灰
+            // 卡片是深色毛玻璃（像系统文件夹卡片）：文字 / 图标 / 星号点全部用白色
+            int onSurface = Color.WHITE;        // 数值
+            int onSurfaceVariant = Color.WHITE; // 标签 / 眼睛图标
+            int mask = Color.WHITE;             // 隐藏时的星号点
             int[] size = bitmapSize(context, widthDp, heightDp);
             Bitmap bg = null;
             try {
@@ -344,7 +344,7 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
             if (bg != null) {
                 views.setImageViewBitmap(R.id.widget_bg, bg);
             } else {
-                views.setInt(R.id.widget_bg, "setBackgroundColor", withAlpha(Color.WHITE, alpha));
+                views.setInt(R.id.widget_bg, "setBackgroundColor", withAlpha(0xFF333333, alpha));
             }
 
             // 今日为主角、本周/本月为次级的字色与字号在布局 XML 里定，
@@ -378,8 +378,8 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
             views.setImageViewBitmap(R.id.w_eye,
                     eyeIconBitmap(context, reveal ? R.drawable.ic_eye : R.drawable.ic_eye_off,
                             onSurfaceVariant));
-            // 分隔线：淡黑（10%）—— 白玻璃上的细灰线
-            int divider = withAlpha(Color.BLACK, (int) (alpha * 0.10f));
+            // 分隔线：淡白（28%）—— 深色毛玻璃上的细白线
+            int divider = withAlpha(Color.WHITE, (int) (alpha * 0.28f));
             views.setInt(R.id.w_div1, "setBackgroundColor", divider);
             if (horizontal) {
                 views.setInt(R.id.w_div2, "setBackgroundColor", divider);
@@ -461,12 +461,11 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
     }
 
     /**
-     * 卡片背景：白色磨砂玻璃 —— 透出背后壁纸的高斯模糊 + 薄白蒙层 + 左上高光
-     * + 双角亮边 + 很淡的底部内阴影。
+     * 卡片背景：对齐系统「娱乐」文件夹卡片的毛玻璃 —— 强模糊的壁纸 + 压暗蒙层
+     * + 一整圈细白边（两角更亮）+ 很淡的底部内阴影。
      *
-     * <p>不再跟 Monet 取色：底色固定为亮白（玻璃底图本身已提亮到接近白，但保留壁纸明暗）。
-     * 通透感来自"模糊壁纸还看得见明暗起伏 + 左上镜面高光 + 外缘亮边"；
-     * 底部阴影压得很淡，避免卡片看起来发暗。
+     * <p>和文件夹卡片一样，底色就是背后壁纸的强模糊（不再提亮成白片）；
+     * 但压暗三成，让白色文字/图标有足够对比度。
      */
     private static Bitmap roundedBg(Context context, int w, int h, int alpha, int appId) {
         int ww = Math.max(4, Math.min(w, 720));
@@ -483,7 +482,7 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
         canvas.save();
         canvas.clipPath(clip);
 
-        // 1) 底：白色磨砂玻璃（glassBackdrop 已是提亮过的模糊壁纸）
+        // 1) 底：卡片位置那块壁纸的强模糊（glassBackdrop）
         Bitmap glass = null;
         try {
             glass = Monet.glassBackdrop(context, ww, hh, appId);
@@ -496,52 +495,53 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
             canvas.drawBitmap(glass, 0f, 0f, paint);
             paint.setAlpha(255);
 
-            // 2) 白色薄蒙层：上轻下略重 —— 白玻璃的"雾"，但不能压死壁纸的明暗。
-            //    透明度设置 a 低于满值时，背后深色壁纸会透上来把卡片拉灰，
-            //    按透明度损失补等量白（loss*0.35），保持白净
-            int loss = Math.max(0, 255 - a);
-            int vTop = Math.min(255, (int) (a * 0.08f + loss * 0.35f));
-            int vBot = Math.min(255, (int) (a * 0.16f + loss * 0.35f));
+            // 2) 压暗蒙层：像文件夹卡片一样透出壁纸，但整体压暗三成 —— 白字才读得清
+            //    （压暗后的亮度 ≈ 系统文件夹卡片的背景亮度）
             paint.setShader(new LinearGradient(0, 0, 0, hh,
-                    withAlpha(Color.WHITE, vTop),
-                    withAlpha(Color.WHITE, vBot),
+                    withAlpha(Color.BLACK, (int) (a * 0.32f)),
+                    withAlpha(Color.BLACK, (int) (a * 0.42f)),
                     Shader.TileMode.CLAMP));
             canvas.drawRect(0, 0, ww, hh, paint);
 
-            // 3) 左上角镜面高光：玻璃通透的高光感
+            // 3) 左上一抹很淡的镜面高光：留一点玻璃的通透感
             paint.setShader(new RadialGradient(ww * 0.18f, 0f,
                     Math.max(ww, hh) * 0.85f,
-                    new int[]{withAlpha(Color.WHITE, (int) (a * 0.30f)),
-                            withAlpha(Color.WHITE, (int) (a * 0.09f)),
+                    new int[]{withAlpha(Color.WHITE, (int) (a * 0.12f)),
                             withAlpha(Color.WHITE, 0)},
-                    new float[]{0f, 0.42f, 1f}, Shader.TileMode.CLAMP));
+                    new float[]{0f, 0.55f}, Shader.TileMode.CLAMP));
             canvas.drawRect(0, 0, ww, hh, paint);
             paint.setShader(null);
         } else {
-            // 拿不到壁纸：纯白底（默认白色），上亮下略灰
+            // 拿不到壁纸：深灰底，白字照样可读
             paint.setShader(new LinearGradient(0, 0, 0, hh,
-                    withAlpha(0xFFFFFFFF, a),
-                    withAlpha(0xFFF2F2F2, a),
+                    withAlpha(0xFF3C3C3E, a),
+                    withAlpha(0xFF2E2E30, a),
                     Shader.TileMode.CLAMP));
             canvas.drawRect(0, 0, ww, hh, paint);
             paint.setShader(null);
         }
 
-        // 4) 底部内阴影（裁在圆角内，很淡）—— 托一点厚度，不能暗沉
+        // 4) 底部内阴影（裁在圆角内）—— 托一点厚度
         paint.setShader(new LinearGradient(0, hh * 0.74f, 0, hh,
                 withAlpha(Color.BLACK, 0),
-                withAlpha(Color.BLACK, (int) (a * 0.04f)),
+                withAlpha(Color.BLACK, (int) (a * 0.10f)),
                 Shader.TileMode.CLAMP));
         canvas.drawRect(0, hh * 0.74f, ww, hh, paint);
         canvas.restore();
 
-        // 5) 外缘亮边：贴最外沿；左上角、右下角两处受光最亮，沿边向中间渐暗
-        float rim = Math.max(1.4f, dp2px(context, 1) * 1.7f);
+        // 5) 外缘亮边（参考系统文件夹卡片）：
+        //    一整圈细白边打底 + 左上/右下角再叠径向高光（角上更亮、边中段更淡）
+        float rim = Math.max(1.4f, dp2px(context, 1) * 0.95f);
         float inset = rim / 2f;
         float rimCorner = Math.max(0f, radius - inset);
         RectF rimRect = new RectF(inset, inset, ww - inset, hh - inset);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(rim);
+        paint.setShader(null);
+        paint.setColor(Color.WHITE);
+        paint.setAlpha((int) (a * 0.45f));
+        canvas.drawRoundRect(rimRect, rimCorner, rimCorner, paint);
+        paint.setAlpha(255);
         float glowR = Math.max(ww, hh) * 0.58f;
         int[] glowColors = new int[]{
                 withAlpha(Color.WHITE, a),
@@ -608,8 +608,8 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
         return c + " ";
     }
 
-    /** 供配置页预览背景色用（卡片固定白色玻璃，不再跟 Monet 取色）。 */
+    /** 供配置页预览背景色用（卡片是深色毛玻璃，预览用深灰示意）。 */
     static int bgColor(Context c, int alpha) {
-        return withAlpha(Color.WHITE, alpha);
+        return withAlpha(0xFF3C3C3E, alpha);
     }
 }

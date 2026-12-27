@@ -69,7 +69,7 @@ public class WidgetConfigActivity extends Activity {
 
         previewValues = new TextView(this);
         previewValues.setTextSize(13f);
-        previewValues.setTextColor(Ui.ON_SURFACE);
+        previewValues.setTextColor(Color.WHITE);
         previewValues.setGravity(Gravity.CENTER);
         previewBox.addView(previewValues);
 

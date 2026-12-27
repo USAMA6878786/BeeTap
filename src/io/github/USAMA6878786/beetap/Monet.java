@@ -257,44 +257,15 @@ final class Monet {
                 srcI.bottom = Math.min(bh, srcI.top + 1);
             }
             cc.drawBitmap(base, srcI, new RectF(0f, 0f, ww, hh), pp);
-            // 高斯模糊：3 次 box blur 近似。半径按卡片短边取约 1/14 —— 不能糊得太狠，
-            // 不然玻璃里看不到壁纸的明暗起伏，就没有"透"的感觉
-            blur3(crop, Math.max(4, Math.min(ww, hh) / 14));
-            // 白玻璃调色：降饱和 90% + 向白提亮 92% —— 去掉壁纸色调带来的偏暖/发灰，
-            // 只留浅淡的明暗纹理（干净的白玻璃），仍能看出背后壁纸的起伏
-            brightenGlass(crop, 0.90f, 0.92f);
+            // 高斯模糊：3 次 box blur 近似，半径取卡片短边 1/7 —— 对齐系统「娱乐」文件夹
+            // 卡片那种很糊的毛玻璃（只剩柔和的色块）；不再向白提亮，颜色就用壁纸本来的
+            blur3(crop, Math.max(4, Math.min(ww, hh) / 7));
             glassCacheBmp = crop;
             glassCacheTag = tag;
             return crop;
         } catch (Throwable t) {
             return null;
         }
-    }
-
-    /**
-     * 玻璃底调色：降饱和 sat（0~1）+ 向白提亮 lift（0~1）。
-     * 白玻璃基调用：颜色接近白、仍保留壁纸的明暗层次（不是一片死白）。
-     */
-    private static void brightenGlass(Bitmap bmp, float sat, float lift) {
-        int w = bmp.getWidth();
-        int h = bmp.getHeight();
-        int[] pix = new int[w * h];
-        bmp.getPixels(pix, 0, w, 0, 0, w, h);
-        for (int i = 0; i < pix.length; i++) {
-            int px = pix[i];
-            int r = (px >> 16) & 0xFF;
-            int g = (px >> 8) & 0xFF;
-            int b = px & 0xFF;
-            float gray = 0.299f * r + 0.587f * g + 0.114f * b;
-            r = (int) (r + (gray - r) * sat);
-            g = (int) (g + (gray - g) * sat);
-            b = (int) (b + (gray - b) * sat);
-            r = r + (int) ((255 - r) * lift);
-            g = g + (int) ((255 - g) * lift);
-            b = b + (int) ((255 - b) * lift);
-            pix[i] = 0xFF000000 | (r << 16) | (g << 8) | b;
-        }
-        bmp.setPixels(pix, 0, w, 0, 0, w, h);
     }
 
     /** 3 次 box blur ≈ 高斯模糊（就地处理 ARGB 位图）。 */
