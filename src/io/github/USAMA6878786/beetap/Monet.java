@@ -90,29 +90,56 @@ final class Monet {
                 FALLBACK_ON_SURFACE, FALLBACK_ON_SURFACE_VARIANT, FALLBACK_OUTLINE_VARIANT};
     }
 
+    /** 读壁纸位图（64px 宽缩略图）。先试 WallpaperManager，权限被拒时用 root 拷系统壁纸文件。 */
+    private static Bitmap loadWallpaperSmall(Context c) {
+        Bitmap full = null;
+        try {
+            Drawable d = WallpaperManager.getInstance(c).getDrawable();
+            if (d != null && d.getIntrinsicWidth() > 0 && d.getIntrinsicHeight() > 0) {
+                int dw = d.getIntrinsicWidth(), dh = d.getIntrinsicHeight();
+                full = Bitmap.createBitmap(dw, dh, Bitmap.Config.ARGB_8888);
+                Canvas cv = new Canvas(full);
+                d.setBounds(0, 0, dw, dh);
+                d.draw(cv);
+            }
+        } catch (Throwable t) {
+        }
+        if (full == null) {
+            // Android 13+ 没有 READ_MEDIA_IMAGES 时 getDrawable 抛 SecurityException；
+            // 模块有 root，直接拷系统壁纸文件（/data/system/users/0/wallpaper）再解码
+            try {
+                java.io.File dst = new java.io.File(c.getCacheDir(), "monet_wallpaper");
+                RootShell.Result r = RootShell.exec(
+                        "cp /data/system/users/0/wallpaper " + dst.getAbsolutePath()
+                                + " && chmod 644 " + dst.getAbsolutePath(), 8000L);
+                if (r != null && r.ok) {
+                    full = android.graphics.BitmapFactory.decodeFile(dst.getAbsolutePath());
+                }
+                dst.delete();
+            } catch (Throwable t) {
+            }
+        }
+        if (full == null) {
+            return null;
+        }
+        int sw = 64;
+        int sh = Math.max(16, (int) (64L * full.getHeight() / Math.max(1, full.getWidth())));
+        Bitmap small = Bitmap.createScaledBitmap(full, sw, sh, true);
+        if (small != full) {
+            full.recycle();
+        }
+        return small;
+    }
+
     /** 从壁纸位图提取主色并生成整套配色；失败返回 null。 */
     private static int[] extract(Context c) {
         try {
-            WallpaperManager wm = WallpaperManager.getInstance(c);
-            if (wm == null) {
+            Bitmap bmp = loadWallpaperSmall(c);
+            if (bmp == null) {
                 return null;
             }
-            Drawable d = wm.getDrawable();
-            if (d == null) {
-                return null;
-            }
-            int dw = d.getIntrinsicWidth();
-            int dh = d.getIntrinsicHeight();
-            if (dw <= 0 || dh <= 0) {
-                return null;
-            }
-            // 缩到 64 宽的缩略图足够提色
-            int sw = 64;
-            int sh = Math.max(16, (int) (64L * dh / dw));
-            Bitmap bmp = Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888);
-            Canvas cv = new Canvas(bmp);
-            d.setBounds(0, 0, sw, sh);
-            d.draw(cv);
+            int sw = bmp.getWidth();
+            int sh = bmp.getHeight();
 
             // 按色相分 24 桶，用 饱和度 * 数量 加权选主色桶
             float[] w = new float[24];
@@ -157,12 +184,10 @@ final class Monet {
                 return null;
             }
             float hue = hSum[best] / w[best];
-            float sat = Math.min(1f, sSum[best] / w[best]);       // 平均饱和
-            float val = Math.min(1f, lSum[best] / w[best]);       // 平均明度
-            Logx.i("[monet] 壁纸取色 hue=" + (int) hue + " sat=" + String.format("%.2f", sat)
-                    + " val=" + String.format("%.2f", val) + " id=" + wallpaperId(c));
+            float sat = Math.min(1f, sSum[best] / w[best]);
+            float val = Math.min(1f, lSum[best] / w[best]);
 
-            // 主色：给足饱和度（不然会显灰），明度按 M3 primary 取 0.42 左右
+            // 主色：给足饱和度，明度按 M3 primary 取 0.42 左右
             float pSat = clamp(sat * 0.95f + 0.18f, 0.32f, 0.72f);
             boolean dark = dark(c);
             if (!dark) {
@@ -170,9 +195,8 @@ final class Monet {
                 int onPrimary = Color.WHITE;
                 int pc = hsl(hue, clamp(pSat * 0.75f, 0.20f, 0.55f), 0.88f);
                 int onPc = hsl(hue, clamp(pSat * 0.7f, 0.18f, 0.5f), 0.18f);
-                // 亮色：接近白、带一点壁纸色调（用户要的"亮色"）
-                int bg = hsl(hue, clamp(sat * 0.30f + 0.05f, 0.05f, 0.30f), 0.975f);
-                int container = hsl(hue, clamp(sat * 0.28f + 0.05f, 0.05f, 0.28f), 0.945f);
+                int bg = hsl(hue, clamp(sat * 0.30f + 0.05f, 0.05f, 0.30f), 0.950f);
+                int container = hsl(hue, clamp(sat * 0.28f + 0.05f, 0.05f, 0.28f), 0.915f);
                 int onSurface = hsl(hue, 0.10f, 0.12f);
                 int onSurfaceVariant = hsl(hue, 0.10f, 0.40f);
                 int outline = hsl(hue, 0.10f, 0.82f);

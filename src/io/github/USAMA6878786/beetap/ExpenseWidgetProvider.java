@@ -15,6 +15,7 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
 import android.graphics.drawable.Drawable;
+import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.os.Build;
 import android.os.Bundle;
@@ -495,21 +496,32 @@ public class ExpenseWidgetProvider extends AppWidgetProvider {
         canvas.drawRect(0, hh * 0.70f, ww, hh, paint);
         canvas.restore();
 
-        // 3) 外缘亮边：贴最外沿（不再是描边线），垂直渐变让左右两侧都有受光
+        // 3) 外缘亮边：贴最外沿（不再是描边线）。
+        //    光影：左上角、右下角两处受光最亮，沿边向中间逐渐变暗（合理过渡）。
+        //    单个线性渐变做不到"两个对角亮、另两个对角暗"（会把右上左下也照亮），
+        //    所以用两个角各一个径向高光叠在同一条描边上。
         float rim = Math.max(1.4f, dp2px(context, 1) * 1.7f);
         float inset = rim / 2f;
-        float rimR = Math.max(0f, radius - inset);
+        float rimCorner = Math.max(0f, radius - inset);
+        RectF rimRect = new RectF(inset, inset, ww - inset, hh - inset);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(rim);
-        paint.setShader(new LinearGradient(0, 0, 0, hh,
-                new int[]{withAlpha(Color.WHITE, a),
-                        withAlpha(Color.WHITE, (int) (a * 0.88f)),
-                        withAlpha(Color.WHITE, (int) (a * 0.58f)),
-                        withAlpha(Color.WHITE, (int) (a * 0.34f)),
-                        withAlpha(Color.WHITE, (int) (a * 0.22f))},
-                new float[]{0f, 0.25f, 0.55f, 0.80f, 1f}, Shader.TileMode.CLAMP));
-        canvas.drawRoundRect(new RectF(inset, inset, ww - inset, hh - inset),
-                rimR, rimR, paint);
+        float glowR = Math.max(ww, hh) * 0.58f;
+        int[] glowColors = new int[]{
+                withAlpha(Color.WHITE, a),
+                withAlpha(Color.WHITE, (int) (a * 0.88f)),
+                withAlpha(Color.WHITE, (int) (a * 0.48f)),
+                withAlpha(Color.WHITE, (int) (a * 0.18f)),
+                withAlpha(Color.WHITE, 0)};
+        float[] glowStops = new float[]{0f, 0.16f, 0.38f, 0.64f, 0.90f};
+        // 左上角受光
+        paint.setShader(new RadialGradient(0f, 0f, glowR,
+                glowColors, glowStops, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(rimRect, rimCorner, rimCorner, paint);
+        // 右下角受光
+        paint.setShader(new RadialGradient(ww, hh, glowR,
+                glowColors, glowStops, Shader.TileMode.CLAMP));
+        canvas.drawRoundRect(rimRect, rimCorner, rimCorner, paint);
         paint.setShader(null);
         return bmp;
     }
