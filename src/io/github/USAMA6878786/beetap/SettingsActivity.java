@@ -158,7 +158,7 @@ public class SettingsActivity extends Activity {
         // 打开时自动跑一次真抓帧 + 真压缩的自检（抓不到屏/压不动都会直说），
         // 跑通之后每张截图都先压再交出去。关掉就完全按原图。
         Ui.switchRow(this, behaviorCard, "图片压缩",
-                "上传前压成 JPEG，更快",
+                "上传前压成更小的 JPEG，更快",
                 Prefs.compress(this), new Ui.OnToggle() {
                     @Override
                     public void onToggle(boolean on) {

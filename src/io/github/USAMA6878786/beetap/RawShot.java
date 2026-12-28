@@ -47,7 +47,7 @@ final class RawShot {
                 return null;
             }
             Logx.i("[raw] 抓帧 " + ms + "ms size=" + raw.length() + " swap=" + swap);
-            // 「图片压缩」开着就把大图缩到长边上限、质量降到 85（省上传时间）；
+            // 「图片压缩」开着就把大图缩到长边上限（1280）、质量降到 70（省上传时间）；
             // 关着就保持原来的质量 90、原尺寸。
             int quality = 90;
             if (Prefs.compress(c)) {
