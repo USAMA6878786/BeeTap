@@ -41,6 +41,25 @@ final class HostHeadlessEngine {
     /** 我们这个引擎的 BinaryMessenger —— 闸门靠它认"这是不是我们自己发的"。 */
     private static volatile Object channelMessenger;
 
+    /** UI 引擎（App 界面）的截图通道（懒创建）。存在时优先把截图派给它。 */
+    private static volatile Object uiChannel;
+    private static volatile Object uiChannelEngine;
+
+    /** 已确认不可用的 UI 引擎（notImplemented / 调用异常）：之后回退无界面引擎。 */
+    private static volatile Object uiBadEngine;
+
+    /**
+     * 正在通过 UI 引擎的通道调 onScreenshotDetected（闸门放行依据）。
+     *
+     * <p>UI 引擎的截图通道和宿主自己观察者用的是同一个 BinaryMessenger，没法靠 channel
+     * 身份区分；所以调用期间打一个线程标记，闸门看到标记就放行，宿主自己的派发没有标记照拦。
+     */
+    private static final ThreadLocal<Boolean> OURS_UI_INVOKE = new ThreadLocal<Boolean>();
+
+    static boolean isOurInvocation() {
+        return OURS_UI_INVOKE.get() != null;
+    }
+
     /** 待派发的截图路径（可能比引擎就绪先到）。 */
     private static volatile String pendingPath;
     private static volatile boolean dartReady = false;
@@ -194,6 +213,24 @@ final class HostHeadlessEngine {
         // （实测连点 6 次只派发 5 张，233804 那张彻底没识别）。
         if (path != null) {
             enqueue(path);
+        }
+        appCtx = ctx;
+        hostClsLoader = hostCl;
+        try {
+            hostUid = ctx.getApplicationInfo().uid;
+        } catch (Throwable ignored) {
+        }
+        // App 界面引擎活着 → 直接把截图派给它自己的 Dart 处理（就是蜜蜂记账原生截图那条路）。
+        // 它写库后，列表/汇总由它自己的本地通知机制刷新 —— 不需要我们重建界面。
+        if (uiChannel() != null) {
+            lastActivityAt = System.currentTimeMillis();
+            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    drainQueue();
+                }
+            }, 150L);
+            return;
         }
         if (started) {
             // 已经在跑。文件在模块侧"已写入相册"之后才发请求，已经落盘，
@@ -575,18 +612,77 @@ final class HostHeadlessEngine {
         attemptDispatch(0);
     }
 
+    /**
+     * 拿到 UI 引擎（App 界面）上的截图通道；没有界面引擎 / 之前确认不可用时返回 null。
+     *
+     * <p>和蜜蜂记账自己的 Java 截图观察者调的是同一个通道名、同一个 BinaryMessenger，
+     * 所以 Dart 侧就当成原生截图一样处理：识别、入账、并通知它自己的界面刷新。
+     */
+    private static Object uiChannel() {
+        Object eng = HostState.engine();
+        if (eng == null || eng == uiBadEngine) {
+            return null;
+        }
+        try {
+            if (uiChannel != null && uiChannelEngine == eng) {
+                return uiChannel;
+            }
+            Object dartExec = eng.getClass().getMethod("getDartExecutor").invoke(eng);
+            Object messenger = dartExec.getClass().getMethod("getBinaryMessenger").invoke(dartExec);
+            ClassLoader cl = eng.getClass().getClassLoader();
+            Class<?> bmCls = Class.forName("io.flutter.plugin.common.BinaryMessenger", true, cl);
+            Class<?> mcCls = Class.forName("io.flutter.plugin.common.MethodChannel", true, cl);
+            Object mc = mcCls.getConstructor(bmCls, String.class).newInstance(messenger, CHANNEL);
+            uiChannel = mc;
+            uiChannelEngine = eng;
+            Logx.i("[ui-dispatch] 已连接 UI 引擎截图通道");
+            return mc;
+        } catch (Throwable t) {
+            Logx.w("[ui-dispatch] 连接 UI 引擎截图通道失败，改用无界面引擎：" + t);
+            uiBadEngine = eng;
+            return null;
+        }
+    }
+
+    /**
+     * UI 引擎派发没成功（Dart 还没注册处理器 / 调用抛异常）→ 把这张交回无界面引擎重派。
+     */
+    private static void fallbackToHeadless(String path) {
+        try {
+            uiBadEngine = HostState.engine();
+            synchronized (DISPATCHED_HISTORY) {
+                DISPATCHED_HISTORY.remove(path);
+            }
+            SETTLED.remove(path);
+            if (path != null && path.equals(lastDispatched)) {
+                lastDispatched = null;
+            }
+            inflight = null;
+            pendingPath = null;
+            enqueue(path);
+            if (appCtx != null && hostClsLoader != null) {
+                // uiBadEngine 已置位 → boot() 这次会走无界面引擎
+                boot(appCtx, hostClsLoader, null);
+            }
+        } catch (Throwable t) {
+            Logx.e("[ui-dispatch] 回退无界面引擎失败", t);
+        }
+    }
+
     private static void dispatchNow() {
         // 不再用 newestShot() 兜底取图：连点时上一张图还没删，newestShot 会取错——
         // 要么取到上一张（被 lastDispatched 判重跳过、本次图漏掉），要么重复排队。
         // 现在截图成功后会走"指定路径派发"（见 ShotTileService），路径一定给到，
         // 所以这里只在 pendingPath 明确时才派发；null 说明还没有明确目标，直接等。
         String path = pendingPath;
-        Object mc = channel;
+        Object uiMc = uiChannel();
+        boolean viaUi = (uiMc != null);
+        Object mc = viaUi ? uiMc : channel;
         if (path == null || mc == null) {
             Logx.w("[headless] 还没有明确路径可派发（path=" + path + " channel=" + (mc != null) + "）");
             return;
         }
-        if (!dartReady) {
+        if (!viaUi && !dartReady) {
             Logx.w("[headless] Dart 还没就绪，等它 enable 完成");
             return;
         }
@@ -710,7 +806,12 @@ final class HostHeadlessEngine {
                                         + " / " + (a != null && a.length > 1 ? a[1] : "")
                                         + " / " + (a != null && a.length > 2 ? a[2] : ""), null);
                             } else if ("notImplemented".equals(n)) {
-                                Logx.w("[headless] Dart 没注册处理器（notImplemented）——enable 没走到");
+                                if (viaUi) {
+                                    Logx.w("[ui-dispatch] UI 引擎未注册截图处理器（notImplemented），回退无界面引擎");
+                                    fallbackToHeadless(dispatchPath);
+                                } else {
+                                    Logx.w("[headless] Dart 没注册处理器（notImplemented）——enable 没走到");
+                                }
                             }
                             // 这一张结束了：看队列里还有没有连点排下的下一张，有就立刻续派。
                             // 不管上面是 success / error / notImplemented 都要续——
@@ -740,9 +841,27 @@ final class HostHeadlessEngine {
                             return null;
                         }
                     });
-            mc.getClass().getMethod("invokeMethod", String.class, Object.class, resultCls)
-                    .invoke(mc, "onScreenshotDetected", path, cb);
-            Logx.i("[headless] 已派发截图（等 Dart 回调）：" + RootShell.baseName(path));
+            if (viaUi) {
+                // 通过自己的 MethodChannel 实例调 UI 引擎的 Dart 处理器；期间打上线程标记，
+                // 让闸门放行这一通调用（宿主自己观察者的派发没有标记，仍会被拦）。
+                OURS_UI_INVOKE.set(Boolean.TRUE);
+                try {
+                    mc.getClass().getMethod("invokeMethod", String.class, Object.class, resultCls)
+                            .invoke(mc, Const.TARGET_METHOD, path, cb);
+                } catch (Throwable t) {
+                    Logx.w("[ui-dispatch] 调用 UI 引擎失败，回退无界面引擎：" + t);
+                    fallbackToHeadless(dispatchPath);
+                    return;
+                } finally {
+                    OURS_UI_INVOKE.remove();
+                }
+                Logx.i("[ui-dispatch] 已派发截图到 UI 引擎（等 Dart 回调）："
+                        + RootShell.baseName(path));
+            } else {
+                mc.getClass().getMethod("invokeMethod", String.class, Object.class, resultCls)
+                        .invoke(mc, "onScreenshotDetected", path, cb);
+                Logx.i("[headless] 已派发截图（等 Dart 回调）：" + RootShell.baseName(path));
+            }
 
             // 不再做"12 秒无回执就重发"：重发会让同一张图被 Dart 处理两次，
             // 第二次时它内部状态已乱、抛异常 → 蜜蜂记账弹「识别失败」通知（实测连点时出现）。

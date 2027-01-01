@@ -119,8 +119,6 @@ public class BeeShotModule extends XposedModule {
             installActivityLifecycleProbe(cl);
             installEngineCapture(cl);
             installDartLogTap(cl);
-            installDetailRefresher(cl);
-            installSemanticsTrace(cl);
             installAiTakeover(cl);
 
             String summary = "ok=" + installed + " failed=" + failedList;
@@ -296,10 +294,11 @@ public class BeeShotModule extends XposedModule {
                     return chain.proceed();
                 }
                 String path = String.valueOf(chain.getArg(1));
-                // 纯 headless 模式：只有**我们自己**（无界面引擎）发的派发放行。
+                // 纯界面模式：只有**我们自己**（UI 引擎的派发，或回退后的无界面引擎）发的放行。
                 // 宿主自己的观察者也走这个方法，但那条路会让"谁先派发谁记账"变得不确定，
                 // 所以一律拦掉 —— 记账只由我们这一条路完成。
-                if (!HostHeadlessEngine.isOurChannel(chain.getThisObject())) {
+                if (!HostHeadlessEngine.isOurChannel(chain.getThisObject())
+                        && !HostHeadlessEngine.isOurInvocation()) {
                     HostTelemetry.bump("channel_blocked");
                     Logx.i("[gate-channel] BLOCKED host observer report (headless-only mode)");
                     return null;
@@ -566,10 +565,6 @@ public class BeeShotModule extends XposedModule {
                     AiTaskCleaner.onHostActivityResumed(chain.getThisObject());
                 } catch (Throwable ignored) {
                 }
-                try {
-                    DetailRefresher.onActivityResumed(chain.getThisObject());
-                } catch (Throwable ignored) {
-                }
                 return r;
             }
         });
@@ -580,32 +575,7 @@ public class BeeShotModule extends XposedModule {
                     AiTaskCleaner.onHostActivityPaused();
                 } catch (Throwable ignored) {
                 }
-                try {
-                    DetailRefresher.onActivityPaused();
-                } catch (Throwable ignored) {
-                }
                 return chain.proceed();
-            }
-        });
-
-        // 桌面小组件深链 beecount://open?page=detail 经 onNewIntent 进来时刷新明细
-        Method onNewIntent = null;
-        try {
-            Class<?> activity = Class.forName(Const.HOST_PKG + ".MainActivity", false, cl);
-            onNewIntent = findMethod(activity, "onNewIntent",
-                    new Class<?>[]{android.content.Intent.class});
-        } catch (Throwable t) {
-            Logx.e("[hook] MainActivity.onNewIntent lookup failed", t);
-        }
-        add("host-newintent-refresh", onNewIntent, new XposedInterface.Hooker() {
-            @Override
-            public Object intercept(XposedInterface.Chain chain) throws Throwable {
-                Object r = chain.proceed();
-                try {
-                    DetailRefresher.onNewIntent(chain.getArg(0));
-                } catch (Throwable ignored) {
-                }
-                return r;
             }
         });
     }
@@ -718,62 +688,6 @@ public class BeeShotModule extends XposedModule {
                 } catch (Throwable ignored) {
                 }
                 return chain.proceed();
-            }
-        });
-    }
-
-    /**
-     * 语义通道保活钩子：我们主动打开 Flutter 的无障碍语义通道之后，系统
-     * （AccessibilityManager）还会陆续回调 {@code onAccessibilityStateChanged(false)}
-     * 把它关掉（实测启动后约 1.5 秒一次，之后偶尔还有）。这里把 false 改写成 true，
-     * 让 Dart 始终持续回传语义树 —— 否则切页后拿不到新的节点，无法判断当前页面。
-     */
-    private void installSemanticsTrace(ClassLoader cl) {
-        try {
-            Class<?> lsn = Class.forName("io.flutter.view.AccessibilityBridge$2", false, cl);
-            Method m = findMethod(lsn, "onAccessibilityStateChanged",
-                    new Class<?>[]{boolean.class});
-            add("trace-access-state", m, new XposedInterface.Hooker() {
-                @Override
-                public Object intercept(XposedInterface.Chain chain) throws Throwable {
-                    boolean state = Boolean.TRUE.equals(chain.getArg(0));
-                    if (!state && DetailRefresher.shouldForceAccessibility()) {
-                        Logx.i("[detail-refresh] 拦截无障碍 false 回调，保持语义树开启");
-                        return chain.proceed(new Object[]{Boolean.TRUE});
-                    }
-                    return chain.proceed();
-                }
-            });
-        } catch (Throwable t) {
-            Logx.w("[detail-refresh] hook AccessibilityBridge$2 失败：" + t.getMessage());
-        }
-    }
-
-    // ---------------------------------------------------------------- 进入明细页检测
-
-    /**
-     * 观察 Flutter 语义树更新：Dart 每帧把语义节点回传给
-     * {@code io.flutter.view.AccessibilityBridge#updateSemantics}，我们借此判断当前是不是
-     * 「明细」页面（节点里出现「全部明细」）。
-     */
-    private void installDetailRefresher(ClassLoader cl) {
-        Method m = null;
-        try {
-            Class<?> bridge = Class.forName("io.flutter.view.AccessibilityBridge", false, cl);
-            m = findMethod(bridge, "updateSemantics", new Class<?>[]{
-                    java.nio.ByteBuffer.class, String[].class, java.nio.ByteBuffer[].class});
-        } catch (Throwable t) {
-            Logx.w("[detail-refresh] AccessibilityBridge 不可达：" + t.getMessage());
-        }
-        add("detail-semantics", m, new XposedInterface.Hooker() {
-            @Override
-            public Object intercept(XposedInterface.Chain chain) throws Throwable {
-                Object r = chain.proceed();
-                try {
-                    DetailRefresher.onSemanticsUpdated(chain.getThisObject());
-                } catch (Throwable ignored) {
-                }
-                return r;
             }
         });
     }
@@ -918,8 +832,6 @@ public class BeeShotModule extends XposedModule {
                         // 界面引擎起来了 → 让无界面引擎让位（两个 Dart 抢 prefs 会抛
                         // ConcurrentModificationException，实测过）
                         HostHeadlessEngine.yieldToUiEngine();
-                        // 开启语义树以便识别当前页面（进入明细页时刷新列表用）
-                        DetailRefresher.enableSemantics(args[0]);
                     }
                 } catch (Throwable t) {
                     Logx.w("[hook] 捕获 engine 失败：" + t.getMessage());
