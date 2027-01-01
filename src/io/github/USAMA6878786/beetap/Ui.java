@@ -226,9 +226,9 @@ final class Ui {
         left.addView(rowTitle(c, title));
         if (subtitle != null && subtitle.length() > 0) {
             TextView sub = caption(c, subtitle);
-            // 强制单行：副标题只是标题的补充说明，折成两行就会和标题抢视觉重量。
-            // 文案本身已压到 10 字上下（细节在「使用说明」里），这里留省略号兜底。
-            sub.setMaxLines(1);
+            // 副标题最多两行：太长的说明（如「自动清理未完成识别任务」）可以完整显示，
+            // 再长才省略号兜底。
+            sub.setMaxLines(2);
             sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
             left.addView(sub, lp(-1, -2, 0, dp(c, 2), 0, 0));
         }
