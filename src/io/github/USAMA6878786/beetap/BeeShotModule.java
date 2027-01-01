@@ -120,6 +120,7 @@ public class BeeShotModule extends XposedModule {
             installEngineCapture(cl);
             installDartLogTap(cl);
             installAiTakeover(cl);
+            installLifecyclePausedGuard(cl);
 
             String summary = "ok=" + installed + " failed=" + failedList;
             Logx.i("[module] install summary: " + summary);
@@ -649,6 +650,39 @@ public class BeeShotModule extends XposedModule {
                     Logx.w("[ai-hook] getString 改写异常：" + t.getMessage());
                 }
                 return result;
+            }
+        });
+    }
+
+    /**
+     * 本机视觉模型推理期间，屏蔽 Flutter 的「app 进后台」生命周期消息。
+     *
+     * <p>{@code LifecycleChannel.appIsPaused()} 会通过 DartMessenger 给 Dart 发
+     * {@code AppLifecycleState.paused}；宿主的 {@code OnDeviceModel} 收到后直接
+     * {@code runtime.unload()}，把正在跑的本机推理取消。这里挂 {@code appIsPaused}：
+     * 只有 {@link LifecycleGuard} 开着（模块已派发截图、还在等 Dart 回执，且本机视觉开启）时
+     * 吞掉这一次调用，其余时候原样放行。
+     */
+    private void installLifecyclePausedGuard(ClassLoader cl) {
+        Method m = null;
+        try {
+            Class<?> lc = Class.forName(
+                    "io.flutter.embedding.engine.systemchannels.LifecycleChannel", false, cl);
+            m = findMethod(lc, "appIsPaused", new Class<?>[0]);
+        } catch (Throwable t) {
+            Logx.w("[life] 找 LifecycleChannel.appIsPaused 失败：" + t.getMessage());
+        }
+        add("lifecycle-paused-guard", m, new XposedInterface.Hooker() {
+            @Override
+            public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                try {
+                    if (LifecycleGuard.shouldSuppressPaused()) {
+                        Logx.i("[life] 本机模型推理中，已拦下 appIsPaused（避免宿主 unload 取消推理）");
+                        return null;
+                    }
+                } catch (Throwable ignored) {
+                }
+                return chain.proceed();
             }
         });
     }

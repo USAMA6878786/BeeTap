@@ -51,8 +51,26 @@ final class ShotCleaner {
     /** 主动查询宿主的超时。 */
     private static final long QUERY_TIMEOUT_MS = 3000L;
 
-    /** 单个任务的总等待上限。 */
+    /** 单个任务的总等待上限（云端模型：识别几秒到十几秒）。 */
     private static final long MAX_WAIT_MS = 75000L;
+
+    /**
+     * 本机视觉模型（本地 AI）下的等待上限。
+     *
+     * <p>本机推理要在手机 CPU 上跑几十秒（实测 40 秒以上，稍复杂的图更久），
+     * 而且宿主退到后台还会被系统冻结/解冻，75 秒明显不够——曾经实测 75 秒到点把原图删掉，
+     * 宿主那边还没算完，最后只能报超时。这里放宽到 200 秒（宿主原生推理超时 120 秒 + 余量）。
+     */
+    private static final long LOCAL_WAIT_MS = 200_000L;
+
+    /** 最近一次从宿主回答里得知「视觉走本机模型」的时刻（毫秒）。 */
+    private static volatile long localSeenAt = 0L;
+
+    /** 判定本机模型是否处于启用状态（5 分钟内见过即为真）。 */
+    private static boolean localModelActive() {
+        long t = localSeenAt;
+        return t > 0L && System.currentTimeMillis() - t < 300_000L;
+    }
 
     /** 扫盘的全局间隔（一个工人服务所有任务，所以只需要这么一次）。 */
     private static final long SCAN_INTERVAL_MS = 5000L;
@@ -85,9 +103,31 @@ final class ShotCleaner {
     private static final class Task {
         long shotAt;
         long deadline;
+        long waitMs = MAX_WAIT_MS;
+        boolean local;
         final Set<String> handled = new HashSet<String>();
         final Set<String> confirmed = new LinkedHashSet<String>();
         final Set<String> mine = new LinkedHashSet<String>();
+    }
+
+    /**
+     * 宿主回答里带了「视觉走本机模型」→ 把在等的任务放宽到 {@link #LOCAL_WAIT_MS}。
+     * 只在第一次得知时延长，之后不重复延长（上限固定为 shotAt + LOCAL_WAIT_MS）。
+     */
+    private static void noteAnswer(ShotBridge.Answer a) {
+        if (a == null || !a.received || !a.visionOnDevice) {
+            return;
+        }
+        localSeenAt = System.currentTimeMillis();
+        synchronized (LOCK) {
+            for (Task t : TASKS) {
+                if (!t.local) {
+                    t.local = true;
+                    t.waitMs = LOCAL_WAIT_MS;
+                    t.deadline = Math.max(t.deadline, t.shotAt + LOCAL_WAIT_MS);
+                }
+            }
+        }
     }
 
     /**
@@ -103,7 +143,9 @@ final class ShotCleaner {
                 ? ctx.getApplicationContext() : ctx;
         Task t = new Task();
         t.shotAt = shotTime;
-        t.deadline = System.currentTimeMillis() + MAX_WAIT_MS;
+        t.local = localModelActive();
+        t.waitMs = t.local ? LOCAL_WAIT_MS : MAX_WAIT_MS;
+        t.deadline = System.currentTimeMillis() + t.waitMs;
         synchronized (LOCK) {
             TASKS.add(t);
             if (worker != null) {
@@ -144,6 +186,7 @@ final class ShotCleaner {
 
                 // ---- 1) 宿主推送：一次 await 服务所有任务 ----
                 ShotBridge.Answer push = ShotBridge.await(AWAIT_MS);
+                noteAnswer(push);
                 if (push.received) {
                     if (push.success && push.path != null) {
                         // 推送里的路径是"可删"的结论，处理一次即可；各任务只需记为已处理，
@@ -230,6 +273,7 @@ final class ShotCleaner {
                         if (answer == null) {
                             answer = ShotBridge.query(ctx, c, QUERY_TIMEOUT_MS);
                             cache.put(c, answer);
+                            noteAnswer(answer);
                         }
                         if (!answer.received) {
                             continue;
@@ -289,7 +333,7 @@ final class ShotCleaner {
                 continue;
             }
             boolean isByTime = !t.confirmed.contains(c);
-            Logx.w("[clean] 等满 " + MAX_WAIT_MS + "ms 仍没等到结果 -> 直接删"
+            Logx.w("[clean] 等满 " + t.waitMs + "ms 仍没等到结果 -> 直接删"
                     + (isByTime ? "（按时间窗认领）" : "（宿主确认过身份）")
                     + "：" + RootShell.baseName(c));
             doDelete(ctx, c, 0L);
@@ -306,6 +350,7 @@ final class ShotCleaner {
     private static void probeHostOnce(Context ctx) {
         try {
             ShotBridge.Answer probe = ShotBridge.query(ctx, "", 2500L);
+            noteAnswer(probe);
             if (!probe.received) {
                 Logx.w("[clean] 宿主无回应，无法判断截图监听是否在位");
             } else if (!probe.activityAlive) {

@@ -90,6 +90,9 @@ final class HostProbe {
             result.putExtra(Const.EXTRA_TELEMETRY, telemetry(ctx, flutter, path, viaGate, viaList));
             // 如果宿主已经自己删过了，要如实告诉模块 App，免得它再去删一次报"删除失败"。
             result.putExtra(Const.EXTRA_DELETED, HostWatcher.wasDeleted(path));
+            // 本机视觉模型（本地 AI）：识别在手机上推理，耗时可能超过 20 秒，
+            // 模块侧据此放宽等待窗口 / 兜底删图时间。
+            result.putExtra(Const.EXTRA_VISION_ON_DEVICE, AiTakeover.visionOnDevice(ctx));
             ctx.sendBroadcast(result);
 
             Logx.i("[probe] query path=" + path

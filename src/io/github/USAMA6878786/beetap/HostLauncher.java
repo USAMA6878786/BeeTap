@@ -268,7 +268,7 @@ final class HostLauncher {
      * 按超时删掉。所以这个值要按"最长排队时长"给足余量，10 下（≈26 秒）× 每次派发重启一条，
      * 才能把整段队列罩住。
      */
-    private static final int ALIGN_TICKS = 10;
+    private static final int ALIGN_TICKS = 46;
 
     /** 只有一条对齐循环（连点时复用，避免两条相位互踩）。 */
     private static volatile boolean thawLoopRunning = false;
@@ -287,6 +287,77 @@ final class HostLauncher {
         } catch (Throwable t) {
             Logx.w("[launch] 起解冻循环失败：" + t.getMessage());
         }
+    }
+
+    // ------------------------------------------------------------ 彻底解冻（本机模型）
+
+    /** 彻底解冻循环是否在跑（幂等）。 */
+    private static volatile boolean unfreezeRunning = false;
+
+    /**
+     * 本机视觉模型专用：把宿主进程的 cgroup.freeze 反复写回 0，让它在整个推理期间**真解冻**。
+     *
+     * <h3>为什么 {@link #startThawLoop} 不够</h3>
+     * 原来那条解冻循环只靠 `content query` 戳宿主：系统每解冻一次只给 5 秒，
+     * 到点又冻上（日志里 THAW → 5.0 秒 → FZ 反复循环），下一条查询最多要等一个周期才把它叫醒。
+     * 云端模型等几秒无所谓，本机模型要在 CPU 上连续算几十秒，被这么反复冻住后实测慢到 3 倍
+     * （同一张桌面图：不被冻 40 秒算完；被冻着 >120 秒直接撞宿主自己的推理超时）。
+     *
+     * <p>root 下直接写 cgroup v2 的 {@code cgroup.freeze=0} 实测有效：写完 `am isfrozen` 立刻变
+     * false，而且 6 秒后也没有被系统再冻回去。这里用一条纯 shell 循环（不反复起 app_process，
+     * 几乎不占 CPU）每 0.4 秒把所有可能的 pid cgroup 写一次 0，队列空闲（busyFile=0）后自动退出。
+     * 找不到 cgroup 路径的机器（非 cgroup v2）什么也不做，原来的解冻循环照常兜底。
+     */
+    static void ensureUnfreezeLoop(final Context ctx, final String pkg) {
+        if (unfreezeRunning || ctx == null || pkg == null || pkg.length() == 0) {
+            return;
+        }
+        final Context app = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
+        int uid;
+        try {
+            uid = app.getPackageManager().getApplicationInfo(pkg, 0).uid;
+        } catch (Throwable t) {
+            Logx.w("[launch] 拿不到宿主 uid，跳过彻底解冻：" + t.getMessage());
+            return;
+        }
+        unfreezeRunning = true;
+        final String busyFile = app.getCacheDir().getAbsolutePath() + "/bee_busy";
+        // 一拍里做三件事（纯 shell 内建，不反复起 app_process，几乎不占 CPU）：
+        //   ① 把宿主 pid 写进 /dev/cpuset/top-app 和 /dev/cpuctl/top-app ——
+        //      App 退到后台会被系统挪进 /background 分组（只给小核/低权重），
+        //      同一张图前台 40 秒、后台 120 秒都算不完，主因就在这里；
+        //   ② 把 /sys/fs/cgroup/apps/uid_<uid>/pid_*/cgroup.freeze 写回 0；
+        //   ③ 队列空闲（busyFile=0）连续 10 拍就收工。
+        // timeout 兜底防悬挂；800 拍 × 0.3 秒 ≈ 240 秒，覆盖 200 秒等待窗口。
+        String cmd = "timeout 260 sh -c '"
+                + "idle=0; for i in $(seq 1 800); do "
+                + "pid=$(pidof " + pkg + " 2>/dev/null); "
+                + "if [ -n \"$pid\" ]; then "
+                + "echo $pid > /dev/cpuset/top-app/cgroup.procs 2>/dev/null; "
+                + "echo $pid > /dev/cpuctl/top-app/cgroup.procs 2>/dev/null; "
+                + "for f in /sys/fs/cgroup/apps/uid_" + uid + "/pid_*/cgroup.freeze; do "
+                + "[ -e \"$f\" ] && echo 0 > \"$f\" 2>/dev/null; done; "
+                + "fi; "
+                + "if [ \"$(cat " + busyFile + " 2>/dev/null)\" = \"0\" ]; then idle=$((idle+1)); else idle=0; fi; "
+                // 前 10 拍（≈3 秒）不退出：给"刚点磁贴、还没入队"留缓冲
+                + "[ $i -ge 10 ] && [ $idle -ge 10 ] && break; "
+                + "sleep 0.3; "
+                + "done'";
+        final Process p = RootShell.startAsync(cmd);
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (p != null) {
+                        p.waitFor();
+                    }
+                } catch (Throwable ignored) {
+                }
+                unfreezeRunning = false;
+                Logx.i("[launch] 彻底解冻循环结束");
+            }
+        }, "bee-unfreeze-watch").start();
+        Logx.i("[launch] 启动彻底解冻循环（top-app 分组 + cgroup.freeze=0，宿主 uid=" + uid + "）");
     }
 
     /**

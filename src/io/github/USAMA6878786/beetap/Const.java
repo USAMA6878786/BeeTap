@@ -200,6 +200,9 @@ public final class Const {
      */
     public static final String EXTRA_AUTO_CLEAR_TASKS = "auto_clear_tasks";
 
+    /** 宿主回包：蜜蜂记账的视觉识别是否正在使用本机模型（本地 AI）。 */
+    public static final String EXTRA_VISION_ON_DEVICE = "vision_on_device";
+
     /** 清理回包里携带的：本次删掉了几条未完成任务。 */
     public static final String EXTRA_CLEANED_COUNT = "cleaned_count";
 

@@ -39,6 +39,8 @@ final class ShotBridge {
         public boolean deleted;
         /** 蜜蜂记账的截图监听能力是否在位（主界面是否还活着）。 */
         public boolean activityAlive;
+        /** 蜜蜂记账的视觉识别是否走本机模型（本地 AI）：耗时更长，等待窗口要放宽。 */
+        public boolean visionOnDevice;
         /** 宿主里成功安装的 hook 条数；-1 表示未知。 */
         public int hookCount = -1;
         public int hookFailed = -1;
@@ -120,6 +122,7 @@ final class ShotBridge {
                         a.success = intent.getBooleanExtra(Const.EXTRA_SUCCESS, false);
                         a.deleted = intent.getBooleanExtra(Const.EXTRA_DELETED, false);
                         a.activityAlive = intent.getBooleanExtra(Const.EXTRA_ACTIVITY_ALIVE, false);
+                        a.visionOnDevice = intent.getBooleanExtra(Const.EXTRA_VISION_ON_DEVICE, false);
                         a.hookCount = intent.getIntExtra(Const.EXTRA_HOOK_COUNT, -1);
                         a.hookFailed = intent.getIntExtra(Const.EXTRA_HOOK_FAILED, -1);
                         a.successTs = intent.getLongExtra(Const.EXTRA_SUCCESS_TS, 0L);

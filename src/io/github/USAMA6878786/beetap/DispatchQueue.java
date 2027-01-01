@@ -47,6 +47,12 @@ final class DispatchQueue {
      */
     private static final long ITEM_TIMEOUT_MS = 25_000L;
 
+    /**
+     * 本机视觉模型（本地 AI）下单张的等待上限：手机推理实测 40 秒以上，
+     * 宿主自己给原生推理的超时是 120 秒，清理器的等待也放宽到了 200 秒，这里对齐 200 秒。
+     */
+    private static final long ITEM_TIMEOUT_LOCAL_MS = 200_000L;
+
     /** 补发节奏：前几次密集（抢冷启动窗口），之后放缓。 */
     private static final long FAST_MS = 700L;
     private static final long SLOW_MS = 1_200L;
@@ -156,13 +162,19 @@ final class DispatchQueue {
             Logx.w("[dispatch-q] 不知道宿主包名，放弃这张");
             return;
         }
-        final long deadline = System.currentTimeMillis() + ITEM_TIMEOUT_MS;
+        long deadline = System.currentTimeMillis() + ITEM_TIMEOUT_MS;
+        boolean localWindow = false;
         long lastPullUp = System.currentTimeMillis();
         int n = 0;
         Logx.i("[dispatch-q] 开始派发：" + RootShell.baseName(path));
 
         // 派发期间必须有人一直戳宿主，否则它被冻结后引擎跑不完（见 ensureThaw 注释）
         HostLauncher.ensureThaw(app, pkg);
+        // 不管在线还是本机模型，派发期间都上「彻底解冻」：把宿主 pid 按住 top-app 分组、
+        // cgroup.freeze 按住 0。在线模型虽然只要几秒，但包在后台时同样会被挪进 background
+        // 分组/冻结——回执要等下一次解冻才处理，慢一拍还可能拖进 app 的 120 秒超时。
+        // 队列空闲（busyFile=0）后循环自己退出。
+        HostLauncher.ensureUnfreezeLoop(app, pkg);
 
         while (System.currentTimeMillis() < deadline) {
             if (ShotBridge.isProcessed(path)) {
@@ -208,6 +220,14 @@ final class DispatchQueue {
             // "识别完了但不是账单"那种不会推，光等会把队列卡满 25 秒。
             if (n % 3 == 0) {
                 ShotBridge.Answer a = ShotBridge.query(app, path, 1_200L);
+                if (a.received && a.visionOnDevice && !localWindow) {
+                    localWindow = true;
+                    deadline = Math.max(deadline,
+                            System.currentTimeMillis() + ITEM_TIMEOUT_LOCAL_MS);
+                    Logx.i("[dispatch-q] 宿主视觉走本机模型，等待窗口放宽到 "
+                            + (ITEM_TIMEOUT_LOCAL_MS / 1000) + " 秒："
+                            + RootShell.baseName(path));
+                }
                 if (a.received && (a.processed || a.success)) {
                     Logx.i("[dispatch-q] 查询确认已处理，交给下一张："
                             + RootShell.baseName(path));
@@ -234,7 +254,8 @@ final class DispatchQueue {
                 return;
             }
         }
-        Logx.w("[dispatch-q] 等满 " + (ITEM_TIMEOUT_MS / 1000) + " 秒仍无回执，放弃这张："
+        Logx.w("[dispatch-q] 等满 " + ((localWindow ? ITEM_TIMEOUT_LOCAL_MS : ITEM_TIMEOUT_MS) / 1000)
+                + " 秒仍无回执，放弃这张："
                 + RootShell.baseName(path) + "（清理器会兜底删掉）");
     }
 }

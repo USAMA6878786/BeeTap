@@ -732,6 +732,18 @@ final class HostHeadlessEngine {
         lastActivityAt = System.currentTimeMillis();
         scheduleIdleCheck();
         pendingPath = null;
+        // 本机视觉模型推理期间：宿主被切后台时 Flutter 会下发 appIsPaused，宿主的
+        // OnDeviceModel 收到 paused 会 unload() 本机模型并取消正在跑的推理
+        // （实测点完磁贴回桌面 0.5 秒后就报 reason=cancelled「本次操作已停止」）。
+        // 在线模型同样给一个短窗口（30 秒）：避免宿主在回执前被 paused 触发的生命周期
+        // 收尾逻辑干扰；窗口很短，就算没回执也很快失效。
+        // 这里开保护窗口，让 LifecycleChannel.appIsPaused 的钩子先挡住这条消息，
+        // Dart 回调（识别结束）后立刻解除。
+        final boolean localVision = appCtx != null && AiTakeover.visionOnDevice(appCtx);
+        LifecycleGuard.hold(localVision ? 200_000L : 30_000L);
+        if (localVision) {
+            Logx.i("[life] 本机视觉推理开始，暂停消息保护窗口开启");
+        }
         try {
             // 带 Result 回调派发 —— 这是**唯一**能看到 Dart 侧结果的手段：
             //   success       → Dart 跑完了
@@ -749,6 +761,10 @@ final class HostHeadlessEngine {
                         @Override
                         public Object invoke(Object proxy, Method method, Object[] a) {
                             String n = method.getName();
+                            LifecycleGuard.release();
+                            if (localVision) {
+                                Logx.i("[life] 本机视觉推理结束，解除暂停消息保护");
+                            }
                             inflight = null;
                             // 回执只代表"处理函数返回了"，它还在写库/发通知：
                             // 记下时刻，让销毁逻辑等它收尾（见 DESTROY_SETTLE_MS）。
@@ -850,6 +866,7 @@ final class HostHeadlessEngine {
                             .invoke(mc, Const.TARGET_METHOD, path, cb);
                 } catch (Throwable t) {
                     Logx.w("[ui-dispatch] 调用 UI 引擎失败，回退无界面引擎：" + t);
+                    LifecycleGuard.release();
                     fallbackToHeadless(dispatchPath);
                     return;
                 } finally {
@@ -868,9 +885,12 @@ final class HostHeadlessEngine {
             // 现在有 binder 续命解冻，识别不会卡死；即便真卡死，下面的 20 秒兜底删图
             // 也会把图清掉、不留残留，所以重试已经没有必要了。
 
-            // 兜底：20 秒内没收到回执也照样删（AI 通常 6~10 秒，20 秒足够）。
-            // 政策是"磁贴截的图最终都要删"，不管有没有记成账——
-            // 不能因为 Dart 卡住/崩溃就把图永远留在相册里。
+            // 兜底：长时间没收到回执也照样删（保证图最终会离开相册）。
+            // 云端模型通常 6~10 秒，20 秒足够；但**本机视觉模型**要在手机上推理，
+            // 实测 40 秒以上（后台被冻结时更久）——太早删原图会让本机推理直接失败
+            // （app 报 cancelled / timedOut），所以本机模型时放宽到 200 秒
+            // （宿主原生推理超时 120 秒 + 余量）。
+            final long watchdogMs = AiTakeover.visionOnDevice(appCtx) ? 200_000L : 20_000L;
             final String wdPath = path;
             new Handler(Looper.getMainLooper()).postDelayed(new Runnable() {
                 @Override
@@ -880,13 +900,16 @@ final class HostHeadlessEngine {
                     if (SETTLED.contains(wdPath)) {
                         return;
                     }
-                    Logx.w("[headless] 20 秒没回执，兜底删图：" + RootShell.baseName(wdPath));
+                    Logx.w("[headless] " + (watchdogMs / 1000) + " 秒没回执，兜底删图："
+                            + RootShell.baseName(wdPath));
+                    LifecycleGuard.release();
                     pushDeleteToModule(wdPath);
                 }
-            }, 20_000L);
+            }, watchdogMs);
 
 
         } catch (Throwable t) {
+            LifecycleGuard.release();
             Logx.e("[headless] 派发失败", t);
         }
     }
