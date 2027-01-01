@@ -1,9 +1,9 @@
 {
-  "version": "4.9",
-  "versionCode": 120,
-  "zipUrl": "https://raw.githubusercontent.com/USAMA6878786/BeeTap/main/BeeTap-v4.9.apk",
+  "version": "4.10",
+  "versionCode": 121,
+  "zipUrl": "https://raw.githubusercontent.com/USAMA6878786/BeeTap/main/BeeTap-v4.10.apk",
   "changelog": "https://raw.githubusercontent.com/USAMA6878786/BeeTap/main/CHANGELOG.md",
-  "notes": "### 去掉「自动清理未完成识别任务」开关的 Toast 提示\n- 打开/关闭该开关时不再弹「已开启自动清理 / 清理了 N 条」的 Toast，和其它开关保持一致；清理仍在后台照常执行。\n- （版本号跳过 4.8：4.8 的界面减字改版已被回退。）",
+  "notes": "### 开关改名\n- 设置页开关「自动清理未完成识别任务」更名为「清理AI任务中心异常任务」（说明文字不变）。",
   "size": 156794,
   "publishedAt": "2027-01-01"
 }
