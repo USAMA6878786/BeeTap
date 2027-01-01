@@ -212,21 +212,6 @@ public class SettingsActivity extends Activity {
                     }
                 });
 
-        // 自动检查更新：设置页打开 / 常驻服务运行时按 24 小时节流联网查询，发现新版本会通知。
-        Ui.switchRow(this, behaviorCard, "自动检查更新",
-                "每天检查一次，有新版本时通知",
-                UpdateCenter.autoCheckEnabled(this), new Ui.OnToggle() {
-                    @Override
-                    public void onToggle(boolean on) {
-                        UpdateCenter.setAutoCheckEnabled(SettingsActivity.this, on);
-                        Logx.i("[settings] auto-check-update set to " + on);
-                        if (on) {
-                            UpdateCenter.maybeAutoCheck(SettingsActivity.this);
-                        }
-                        refreshUpdateCard();
-                    }
-                });
-
         // 接管 AI 识别：模块在本地架代理，代替蜜蜂记账去访问 AI。
         // 关掉就停掉代理 —— 宿主侧的钩子只探测端口通不通，探测不到就回到直连（旧行为）。
         Ui.switchRow(this, behaviorCard, "接管 AI 识别",
@@ -312,7 +297,6 @@ public class SettingsActivity extends Activity {
         updateCard.addView(updateRow);
         refreshUpdateCard();
         UpdateCenter.ensureChannel(this);
-        UpdateCenter.maybeAutoCheck(this);
 
         // 首次打开就申请通知权限（没有它，截图成功/失败的 Toast 会被系统吞掉）。
         // 「帮助」里不再放那一行状态：授权本身只在第一次打开时需要，之后它在不在
@@ -409,8 +393,8 @@ public class SettingsActivity extends Activity {
             + "不用再手动去任务中心点「删除」。已入账、待确认的任务不受影响。\n\n"
             + "记完即显示：只要蜜蜂记账界面还开着，截图识别会直接交给它自己的界面引擎处理，"
             + "AI 入账成功后当前明细列表与汇总自动显示最新一笔，不用重启蜜蜂记账，界面也不会闪。\n\n"
-            + "「自动检查更新」：默认每天检查一次，发现新版本会发通知；设置页底部「版本与更新」点进去可以查看更新内容，"
-            + "应用内下载（带进度、SHA-256 校验）后直接调起系统安装器覆盖安装。\n\n"
+            + "软件更新：每次模块冷启动都会在后台静默检查一次更新（不需要开关），发现新版本会发通知；"
+            + "设置页底部「版本与更新」点进去可以查看更新内容，应用内下载（带进度、SHA-256 校验）后直接调起系统安装器覆盖安装。\n\n"
             + "整个过程：收起面板 → 等 0.1 秒 → BeeTap 截屏 → 弹「截图成功」→ BeeTap 派发并代发 AI 请求 → "
             + "蜜蜂记账解析落库 → BeeTap 删图。\n\n"
             + "从点击到删图实测约 4~7 秒，大头在 AI 识别（3~5 秒）；连点时会排队，逐个处理。";
@@ -431,7 +415,6 @@ public class SettingsActivity extends Activity {
             updateReceiverOn = false;
         }
         refreshUpdateCard();
-        UpdateCenter.maybeAutoCheck(this);
     }
 
     @Override
@@ -483,9 +466,7 @@ public class SettingsActivity extends Activity {
             state = "检查失败：" + err + " · 点按重试";
             badge = "重试";
         } else {
-            state = UpdateCenter.autoCheckEnabled(this)
-                    ? "尚未检查 · 点按进入更新页"
-                    : "自动检查已关闭 · 点按手动检查";
+            state = "尚未检查 · 点按进入更新页";
             badge = "检查";
         }
         updateStateView.setText(state);

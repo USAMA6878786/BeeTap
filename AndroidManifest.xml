@@ -80,6 +80,7 @@
 
 
     <application
+        android:name=".BeeApp"
         android:allowBackup="false"
         android:description="@string/module_description"
         android:icon="@drawable/ic_launcher"

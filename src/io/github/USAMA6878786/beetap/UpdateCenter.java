@@ -22,14 +22,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 后台线程完成，状态变化后发一个包内广播 {@link #ACTION_STATE} 让页面刷新。
  *
  * <h3>自动检查</h3>
- * <ul>
- *   <li>设置页打开时（{@link #maybeAutoCheck}）：距上次检查超过 24 小时才真的联网；</li>
- *   <li>常驻服务（{@link KeepAliveService}）每 6 小时醒一次，同样受 24 小时节流约束；</li>
- *   <li>失败后 3 小时内不自动重试（避免断网/被墙时反复打网络）；</li>
- *   <li>开关：设置页「自动检查更新」，默认开。</li>
- * </ul>
- * 发现新版本时（非手动检查）发一条普通通知（渠道「软件更新」）；同一个版本只通知一次，
- * 用户点「忽略此版本」后不再通知。
+ * 没有开关：模块 App 进程每次**冷启动**时（{@link #onColdStart}，由 {@link BeeApp#onCreate}
+ * 触发），在后台静默检查一次（不弹任何界面/提示）。发现新版本时发一条普通通知
+ * （渠道「软件更新」），同一个版本只通知一次；用户点「忽略此版本」后不再通知。
+ * 更新页/设置页打开时的手动检查仍按需可用。
  */
 final class UpdateCenter {
 
@@ -40,15 +36,11 @@ final class UpdateCenter {
     private static final String CHANNEL_ID = "beetap_update";
     private static final int NOTIF_ID = 2002;
 
-    /** 自动检查间隔。 */
-    static final long AUTO_INTERVAL_MS = 24L * 3600_000L;
-    /** 失败后多久才允许再次自动检查（避免反复打不通的网络）。 */
-    private static final long FAIL_RETRY_MS = 3L * 3600_000L;
-
     private static final AtomicBoolean running = new AtomicBoolean(false);
+    /** 本进程是否已做过冷启动检查（每个模块 App 进程只检查一次）。 */
+    private static final AtomicBoolean coldDone = new AtomicBoolean(false);
 
     private static final class K {
-        static final String AUTO_CHECK = "auto_check";
         static final String LAST_CHECK_AT = "last_check_at";
         static final String LAST_SUCCESS_AT = "last_success_at";
         static final String LAST_ERROR = "last_error";
@@ -68,24 +60,6 @@ final class UpdateCenter {
 
     private static SharedPreferences sp(Context c) {
         return c.getSharedPreferences(PREF, Context.MODE_PRIVATE);
-    }
-
-    // ---------------------------------------------------------------- 设置
-
-    /** 是否自动检查更新（默认开）。 */
-    static boolean autoCheckEnabled(Context c) {
-        try {
-            return sp(c).getBoolean(K.AUTO_CHECK, true);
-        } catch (Throwable t) {
-            return true;
-        }
-    }
-
-    static void setAutoCheckEnabled(Context c, boolean v) {
-        try {
-            sp(c).edit().putBoolean(K.AUTO_CHECK, v).apply();
-        } catch (Throwable ignored) {
-        }
     }
 
     // ---------------------------------------------------------------- 缓存读取
@@ -195,40 +169,33 @@ final class UpdateCenter {
     // ---------------------------------------------------------------- 检查
 
     /**
-     * 自动检查：按开关与 24 小时节流决定是否真的联网。随时可以调，代价极小。
+     * 模块 App 进程冷启动：后台静默检查一次更新（没有开关、不弹任何界面）。
+     *
+     * <p>由 {@link BeeApp#onCreate} 调用；同一进程内只执行一次（{@link #coldDone}）。
+     * 先清掉升级后残留的旧安装包，再异步联网查询；发现新版本时发通知（同版本只通知一次）。
      */
-    static void maybeAutoCheck(Context c) {
+    static void onColdStart(final Context c) {
         if (c == null) {
             return;
         }
+        if (!coldDone.compareAndSet(false, true)) {
+            return;
+        }
         try {
-            if (!autoCheckEnabled(c)) {
-                return;
-            }
             // 顺手清掉升级后残留的旧安装包（已是最新时全部清掉；有新版时只留最新那个）
             UpdateCheck.Info ci = cached(c);
             cleanupOldApks(c, ci.ok && UpdateCheck.isNewer(ci) ? ci.latest : "");
-            long now = System.currentTimeMillis();
-            long last = lastCheckAt(c);
-            if (last > 0) {
-                boolean lastFailed = lastError(c) != null
-                        && lastSuccessAt(c) < last;
-                long gap = now - last;
-                long need = lastFailed ? FAIL_RETRY_MS : AUTO_INTERVAL_MS;
-                if (gap >= 0 && gap < need) {
-                    return;
-                }
-            }
-            check(c, false);
-        } catch (Throwable t) {
-            Logx.w("[update] maybeAutoCheck 异常：" + t.getMessage());
+        } catch (Throwable ignored) {
         }
+        Logx.i("[update] 模块冷启动：后台静默检查更新");
+        check(c, false);
     }
 
     /**
      * 立即检查（后台线程）。已有检查在跑时直接忽略（单飞）。
      *
-     * @param manual true = 用户在更新页/设置页手动点的：不发新版本通知（避免重复打扰）
+     * @param manual true = 用户手动点的（更新页/设置页）：不发新版本通知（避免重复打扰）；
+     *               false = 冷启动静默检查：发现新版本且未忽略/未通知过时发通知
      */
     static void check(final Context c, final boolean manual) {
         if (c == null) {

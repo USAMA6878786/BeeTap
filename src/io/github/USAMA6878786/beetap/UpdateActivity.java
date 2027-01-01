@@ -343,8 +343,7 @@ public class UpdateActivity extends Activity {
 
         LinearLayout tips = Ui.card(this, root, null);
         tips.addView(Ui.caption(this,
-                "自动检查更新：默认每天检查一次（打开设置页、常驻服务运行时），"
-                        + "发现新版本会发通知提醒；可在设置页「功能开关」里关闭。"
+                "自动检查更新：每次 BeeTap 冷启动时后台静默检查一次，发现新版本会发通知提醒。"
                         + "安装包会校验 SHA-256，签名一致可直接覆盖安装，无需卸载。"));
         return scroll;
     }

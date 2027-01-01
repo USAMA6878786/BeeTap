@@ -138,70 +138,33 @@ final class UpdateCheck {
     /**
      * 拉一次远端版本信息。**阻塞**，调用方放子线程。
      *
-     * <p>三个源（raw / jsDelivr / Releases API）**同时并发**，谁先成功用谁。
-     * 实机踩坑：raw 和 jsDelivr 都被墙（Connection reset），只有 api.github.com 通
-     * （Clash 路由差异）；串行等 JSON 超时再走 API 就是 7 秒起步。
-     * 三路并发后，总耗时 ≈ 最快那条（实测 API ~1 秒）。
+     * <p>顺序：先 update.json（raw 权威 + jsDelivr 兜底，两者并行请求、**优先采用 raw**，
+     * 两者版本不一致时取版本号更高的那个）；JSON 两路都失败才走 Releases API 兜底。
+     *
+     * <p>为什么不再让 API 参与竞速：Releases 要人手动建，经常比仓库里的 update.json 旧；
+     * 之前"谁先回来用谁"会让快的旧 API 结果盖掉新的 update.json（实测踩过：
+     * API 返回 4.4 先到，raw 4.5 慢 0.4 秒到却被丢弃，导致误报"已是最新"）。
      */
     static Info fetch() {
         long t0 = System.currentTimeMillis();
-        final java.util.concurrent.atomic.AtomicReference<Info> ok =
-                new java.util.concurrent.atomic.AtomicReference<Info>(null);
-        final java.util.concurrent.atomic.AtomicReference<String> lastErr =
-                new java.util.concurrent.atomic.AtomicReference<String>("所有源都不可达");
-        final java.util.concurrent.CountDownLatch firstOk =
-                new java.util.concurrent.CountDownLatch(1);
-
-        // JSON 路（内部再并发 raw + jsDelivr）
-        Thread jt = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                Info info = tryJson();
-                if (info.ok) {
-                    ok.compareAndSet(null, info);
-                    firstOk.countDown();
-                } else {
-                    lastErr.compareAndSet("所有源都不可达", info.error);
-                }
-            }
-        }, "bee-update-json");
-        jt.setDaemon(true);
-
-        // API 路
-        Thread at = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                Info info = tryApi();
-                if (info.ok) {
-                    ok.compareAndSet(null, info);
-                    firstOk.countDown();
-                } else {
-                    lastErr.compareAndSet("所有源都不可达", info.error);
-                }
-            }
-        }, "bee-update-api");
-        at.setDaemon(true);
-
-        jt.start();
-        at.start();
-
-        try {
-            firstOk.await(JSON_RACE_MS + TIMEOUT_MS,
-                    java.util.concurrent.TimeUnit.MILLISECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-
-        Info found = ok.get();
-        if (found != null) {
+        Info json = tryJson();
+        if (json.ok) {
             Logx.i("[update] 完成 用时 " + (System.currentTimeMillis() - t0)
-                    + "ms（" + found.source + "） latest=" + found.latest
-                    + " code=" + found.latestCode + " size=" + found.size);
-            return found;
+                    + "ms（" + json.source + "） latest=" + json.latest
+                    + " code=" + json.latestCode + " size=" + json.size);
+            return json;
         }
+        Info api = tryApi();
+        if (api.ok) {
+            Logx.i("[update] 完成 用时 " + (System.currentTimeMillis() - t0)
+                    + "ms（" + api.source + "） latest=" + api.latest
+                    + " code=" + api.latestCode + " size=" + api.size);
+            return api;
+        }
+        String err = api.error != null && api.error.length() > 0 ? api.error : json.error;
         Logx.w("[update] 全部失败 用时 " + (System.currentTimeMillis() - t0)
-                + "ms：" + lastErr.get());
-        return Info.fail(lastErr.get(), "none");
+                + "ms：" + err);
+        return Info.fail(err, "none");
     }
 
     private static Info tryApi() {
@@ -252,81 +215,121 @@ final class UpdateCheck {
     }
 
     /**
-     * 两条镜像**并行竞速**，谁先回来用谁的。
+     * 两条镜像**并行请求**：raw 是权威源，先等 raw（最多 7 秒）；raw 成功就用 raw。
+     * raw 失败（被墙/超时/404）才看 jsDelivr 的结果；两条都成功但版本不同时取更高的那个
+     * （防止 CDN 缓存到旧 update.json）。
      *
-     * <p>为什么不用串行：raw 被墙时是"黑洞超时"（连接挂着不动直到超时），
-     * 串行等完第一条再试第二条，用户面前的「检查更新」要干等十几秒。
-     * 并行之后，总耗时 ≈ 较快那条的耗时（实测 1~3 秒）。
+     * <p>为什么并行：raw 被墙时是"黑洞超时"（连接挂着不动），若串行等完再试 jsDelivr，
+     * 用户点「检查更新」要干等 10 秒以上。并行后 raw 失败可直接用已经回来的 jsDelivr。
      */
     private static Info tryJson() {
-        final java.util.concurrent.atomic.AtomicReference<Info> ok =
+        final java.util.concurrent.atomic.AtomicReference<Info> rawOk =
+                new java.util.concurrent.atomic.AtomicReference<Info>(null);
+        final java.util.concurrent.atomic.AtomicReference<Info> cdnOk =
                 new java.util.concurrent.atomic.AtomicReference<Info>(null);
         final java.util.concurrent.atomic.AtomicReference<String> lastErr =
                 new java.util.concurrent.atomic.AtomicReference<String>("没有可用的 update.json 地址");
-        final java.util.concurrent.CountDownLatch done =
-                new java.util.concurrent.CountDownLatch(JSON_URLS.length);
-        // 第一个成功就放行，不必等另一条（可能正在黑洞超时）
-        final java.util.concurrent.CountDownLatch firstOk =
+        final java.util.concurrent.CountDownLatch rawDone =
+                new java.util.concurrent.CountDownLatch(1);
+        final java.util.concurrent.CountDownLatch cdnDone =
                 new java.util.concurrent.CountDownLatch(1);
 
-        for (int i = 0; i < JSON_URLS.length; i++) {
-            final String url = JSON_URLS[i];
-            Thread t = new Thread(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        String body = http(url);
-                        if (body == null) {
-                            lastErr.set("连不上 " + hostOf(url));
-                            Logx.w("[update] " + lastErr.get());
-                            return;
-                        }
-                        String tag = str(body, "version");
-                        String apk = str(body, "zipUrl");
-                        if (tag == null || tag.length() == 0) {
-                            lastErr.set("update.json 里没有版本号（" + hostOf(url) + "）");
-                            Logx.w("[update] " + lastErr.get());
-                            return;
-                        }
-                        int code = (int) num(body, "versionCode");
-                        long size = num(body, "size");
-                        String sha = str(body, "sha256");
-                        if (sha != null && sha.length() != 64) {
-                            Logx.w("[update] sha256 字段长度异常，已忽略");
-                            sha = null;
-                        }
-                        String notes = str(body, "notes");
-                        String pub = str(body, "publishedAt");
-                        String page = str(body, "pageUrl");
-                        Logx.i("[update] update.json（" + hostOf(url) + "）: version=" + tag
-                                + " code=" + code + " apk=" + apk + " size=" + size);
-                        ok.compareAndSet(null, new Info(true, normalize(tag), code, apk,
-                                page, notes, sha, size, pub, null,
-                                "json（" + hostOf(url) + "）"));
-                        firstOk.countDown();
-                    } catch (Throwable t2) {
-                        lastErr.set(shortMsg(t2));
-                        Logx.w("[update] " + hostOf(url) + "：" + lastErr.get());
-                    } finally {
-                        done.countDown();
-                    }
-                }
-            }, "bee-update-json");
-            t.setDaemon(true);
-            t.start();
-        }
+        // 加按分钟变化的查询串，绕过 jsDelivr 对 @main 分支的长时间缓存
+        String cdnUrl = JSON_URLS[1] + "?t=" + (System.currentTimeMillis() / 60000L);
+        startJsonFetcher(JSON_URLS[0], rawOk, lastErr, rawDone, "raw");
+        startJsonFetcher(cdnUrl, cdnOk, lastErr, cdnDone, "cdn");
 
-        // 等第一个成功；都没有就等到两条都结束（或超时），再判失败
         try {
-            firstOk.await(JSON_RACE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+            rawDone.await(JSON_RACE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        Info found = ok.get();
-        if (found != null) {
-            return found;
+        Info raw = rawOk.get();
+        if (raw == null) {
+            try {
+                cdnDone.await(2_500L, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        Info cdn = cdnOk.get();
+        if (raw != null && cdn != null) {
+            return preferHigher(raw, cdn);
+        }
+        if (raw != null) {
+            return raw;
+        }
+        if (cdn != null) {
+            return cdn;
         }
         return Info.fail(lastErr.get(), "json");
+    }
+
+    /** 两条都成功：版本号更高的优先（同版本优先带 sha256/notes 的那条）。 */
+    private static Info preferHigher(Info a, Info b) {
+        int ca = a.latestCode;
+        int cb = b.latestCode;
+        if (ca > 0 && cb > 0 && ca != cb) {
+            return ca > cb ? a : b;
+        }
+        int cmp = compare(a.latest, b.latest);
+        if (cmp != 0) {
+            return cmp > 0 ? a : b;
+        }
+        boolean aRich = a.sha256 != null && a.notes != null;
+        boolean bRich = b.sha256 != null && b.notes != null;
+        if (aRich != bRich) {
+            return aRich ? a : b;
+        }
+        return a;
+    }
+
+    private static void startJsonFetcher(final String url,
+                                         final java.util.concurrent.atomic.AtomicReference<Info> out,
+                                         final java.util.concurrent.atomic.AtomicReference<String> lastErr,
+                                         final java.util.concurrent.CountDownLatch done,
+                                         final String tag) {
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String body = http(url);
+                    if (body == null) {
+                        lastErr.set("连不上 " + hostOf(url));
+                        Logx.w("[update] " + lastErr.get());
+                        return;
+                    }
+                    String ver = str(body, "version");
+                    String apk = str(body, "zipUrl");
+                    if (ver == null || ver.length() == 0) {
+                        lastErr.set("update.json 里没有版本号（" + hostOf(url) + "）");
+                        Logx.w("[update] " + lastErr.get());
+                        return;
+                    }
+                    int code = (int) num(body, "versionCode");
+                    long size = num(body, "size");
+                    String sha = str(body, "sha256");
+                    if (sha != null && sha.length() != 64) {
+                        Logx.w("[update] sha256 字段长度异常，已忽略");
+                        sha = null;
+                    }
+                    String notes = str(body, "notes");
+                    String pub = str(body, "publishedAt");
+                    String page = str(body, "pageUrl");
+                    Logx.i("[update] update.json/" + tag + "（" + hostOf(url) + "）: version=" + ver
+                            + " code=" + code + " apk=" + apk + " size=" + size);
+                    out.set(new Info(true, normalize(ver), code, apk, page, notes, sha, size,
+                            pub, null, "json-" + tag + "（" + hostOf(url) + "）"));
+                } catch (Throwable t2) {
+                    lastErr.set(shortMsg(t2));
+                    Logx.w("[update] " + hostOf(url) + "：" + lastErr.get());
+                } finally {
+                    done.countDown();
+                }
+            }
+        }, "bee-update-json-" + tag);
+        t.setDaemon(true);
+        t.start();
     }
 
     /** 只为日志取个短名，别把整串 URL 打出来。 */

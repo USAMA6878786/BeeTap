@@ -9,9 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
-import android.os.Handler;
 import android.os.IBinder;
-import android.os.Looper;
 
 /**
  * 常驻服务：让模块进程不被系统回收。
@@ -46,21 +44,6 @@ public class KeepAliveService extends Service {
     static final int REQ_NOTIF = 1001;
 
     private static volatile boolean channelReady = false;
-
-    /** 自动检查更新的轮询间隔：服务活着时每 6 小时醒一次（内部按 24 小时节流）。 */
-    private static final long UPDATE_TICK_MS = 6L * 3600_000L;
-
-    private final Handler updateHandler = new Handler(Looper.getMainLooper());
-    private final Runnable updateTick = new Runnable() {
-        @Override
-        public void run() {
-            try {
-                UpdateCenter.maybeAutoCheck(KeepAliveService.this);
-            } catch (Throwable ignored) {
-            }
-            updateHandler.postDelayed(this, UPDATE_TICK_MS);
-        }
-    };
 
     /**
      * 确保通知渠道存在。**幂等、很便宜，可以在任何入口随手调**。
@@ -170,16 +153,12 @@ public class KeepAliveService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        // 常驻服务活着时顺便做「自动检查更新」的定时器：启动 8 秒后先试一次，之后每 6 小时检查节流。
-        updateHandler.removeCallbacks(updateTick);
-        updateHandler.postDelayed(updateTick, 8000L);
         return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
         Logx.i("[keepalive] 常驻服务被销毁");
-        updateHandler.removeCallbacks(updateTick);
         super.onDestroy();
     }
 
