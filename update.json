@@ -1,9 +1,9 @@
 {
-  "version": "4.7",
-  "versionCode": 118,
-  "zipUrl": "https://raw.githubusercontent.com/USAMA6878786/BeeTap/main/BeeTap-v4.7.apk",
+  "version": "4.9",
+  "versionCode": 120,
+  "zipUrl": "https://raw.githubusercontent.com/USAMA6878786/BeeTap/main/BeeTap-v4.9.apk",
   "changelog": "https://raw.githubusercontent.com/USAMA6878786/BeeTap/main/CHANGELOG.md",
-  "notes": "### 文案调整：自动清理未完成识别任务开关\n- 设置页开关标题改为「自动清理未完成识别任务」，说明改为「截图未识别到账单时，不等待手动处理直接清除」。\n- 开关说明文字最多显示两行，避免较长说明被截断。",
+  "notes": "### 去掉「自动清理未完成识别任务」开关的 Toast 提示\n- 打开/关闭该开关时不再弹「已开启自动清理 / 清理了 N 条」的 Toast，和其它开关保持一致；清理仍在后台照常执行。\n- （版本号跳过 4.8：4.8 的界面减字改版已被回退。）",
   "size": 156794,
   "publishedAt": "2027-01-01"
 }

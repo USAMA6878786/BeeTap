@@ -195,20 +195,7 @@ public class SettingsActivity extends Activity {
                     public void onToggle(final boolean on) {
                         Prefs.setAutoClearTasks(SettingsActivity.this, on);
                         Logx.i("[settings] auto-clear-tasks set to " + on);
-                        TaskCleanClient.apply(SettingsActivity.this, on,
-                                new TaskCleanClient.Callback() {
-                                    @Override
-                                    public void onDone(boolean replied, int cleaned) {
-                                        if (!on) {
-                                            return;
-                                        }
-                                        if (replied && cleaned > 0) {
-                                            showToast("已开启，清理了 " + cleaned + " 条未完成记录");
-                                        } else {
-                                            showToast("已开启自动清理");
-                                        }
-                                    }
-                                });
+                        TaskCleanClient.apply(SettingsActivity.this, on, null);
                     }
                 });
 
