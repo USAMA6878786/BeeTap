@@ -37,7 +37,7 @@ Android 8.0 以上，已装 LSPosed，手机有 root。
 
 ## 安装
 
-1. 下载并安装 APK（[BeeTap-v4.0.apk](BeeTap-v4.0.apk)，在仓库根目录）
+1. 下载并安装 APK（[BeeTap-v4.1.apk](BeeTap-v4.1.apk)，在仓库根目录）
 
    > ⚠️ v4.0 更换了签名密钥。如果装过旧版（v3.x Release），需要先卸载再装——卸载会清掉
    > LSPosed 作用域和 root 授权，装完记得重新勾选。
