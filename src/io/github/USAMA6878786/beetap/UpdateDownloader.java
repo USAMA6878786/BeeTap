@@ -8,10 +8,9 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.security.MessageDigest;
 
 /**
- * 更新包下载器：流式下载 + 进度/速度回调 + 边下边算 SHA-256 校验。
+ * 更新包下载器：流式下载 + 进度/速度回调 + 可取消。
  *
  * <p>一次只下一次（由界面控制）；支持取消（取消后删除 .part 临时文件）。
  * 下载走系统 {@link HttpURLConnection}，手动处理 GitHub Release 资源常见的 3xx 跳转。
@@ -26,7 +25,7 @@ final class UpdateDownloader {
 
     interface Done {
         /**
-         * @param file  成功时为校验通过的 APK 文件；失败/取消为 null
+         * @param file  成功时为下载完成的 APK 文件；失败/取消为 null
          * @param error 失败原因（用户可读）；成功为 null；用户取消时为 "已取消"
          */
         void onFinish(File file, String error);
@@ -60,7 +59,7 @@ final class UpdateDownloader {
      * 开始下载。所有回调都在后台线程上触发（调用方自行切主线程）。
      *
      * @param ctx    上下文（仅用于取缓存目录路径等，不长期持有）
-     * @param info   版本信息（apkUrl / sha256 / size）
+     * @param info   版本信息（apkUrl / size）
      * @param target 目标文件
      * @param p      进度回调（可为 null）
      * @param d      完成回调（必回调一次；即使已取消/立即可用）
@@ -92,9 +91,9 @@ final class UpdateDownloader {
                 finish(d, null, "没有可用的下载地址");
                 return;
             }
-            // 已经下过且校验通过：直接复用
+            // 本地已有完整安装包：直接复用
             if (target.exists() && verifyFile(target, info)) {
-                Logx.i("[update] 本地已有校验通过的安装包，直接复用：" + target.getName());
+                Logx.i("[update] 本地已有完整安装包，直接复用：" + target.getName());
                 finish(d, target, null);
                 return;
             }
@@ -143,7 +142,6 @@ final class UpdateDownloader {
             Logx.i("[update] 开始下载 v" + info.latest + "（" + info.apkUrl + "）size=" + total);
             in = c.getInputStream();
             fos = new FileOutputStream(part);
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] buf = new byte[16 * 1024];
             long done = 0;
             long lastAt = System.currentTimeMillis();
@@ -154,7 +152,6 @@ final class UpdateDownloader {
                     break;
                 }
                 fos.write(buf, 0, n);
-                md.update(buf, 0, n);
                 done += n;
                 long now = System.currentTimeMillis();
                 if (p != null && (now - lastAt >= 200 || (total > 0 && done >= total))) {
@@ -183,18 +180,11 @@ final class UpdateDownloader {
                 finish(d, null, "下载不完整（" + done + " / " + total + " 字节）");
                 return;
             }
-            if (info.sha256 != null) {
-                String got = hex(md.digest());
-                if (!got.equalsIgnoreCase(info.sha256)) {
-                    Logx.w("[update] SHA-256 不一致：期望 " + info.sha256 + " 实际 " + got);
-                    //noinspection ResultOfMethodCallIgnored
-                    part.delete();
-                    finish(d, null, "安装包校验失败（SHA-256 不一致），已删除下载文件，请重试");
-                    return;
-                }
-                Logx.i("[update] SHA-256 校验通过");
-            } else {
-                Logx.i("[update] 更新源未提供 SHA-256，跳过校验");
+            if (info.size > 0 && done != info.size) {
+                //noinspection ResultOfMethodCallIgnored
+                part.delete();
+                finish(d, null, "下载大小不符（" + done + " / " + info.size + " 字节），请重试");
+                return;
             }
             if (target.exists()) {
                 //noinspection ResultOfMethodCallIgnored
@@ -255,54 +245,19 @@ final class UpdateDownloader {
         }
     }
 
-    /** 本地文件是否与版本信息匹配（大小 + SHA-256）。 */
+    /** 本地文件是否完整可用（大小已知时比对大小）。 */
     static boolean verifyFile(File f, UpdateCheck.Info info) {
         try {
             if (f == null || !f.exists() || f.length() == 0) {
                 return false;
             }
-            if (info != null && info.size > 0 && f.length() != info.size) {
-                return false;
+            if (info != null && info.size > 0) {
+                return f.length() == info.size;
             }
-            if (info != null && info.sha256 != null) {
-                String got = sha256(f);
-                return got != null && got.equalsIgnoreCase(info.sha256);
-            }
-            return info == null || info.size > 0;
+            return info == null;
         } catch (Throwable t) {
             return false;
         }
-    }
-
-    static String sha256(File f) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            FileInputStream in = new FileInputStream(f);
-            try {
-                byte[] buf = new byte[16 * 1024];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    md.update(buf, 0, n);
-                }
-            } finally {
-                try {
-                    in.close();
-                } catch (Throwable ignored) {
-                }
-            }
-            return hex(md.digest());
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    private static String hex(byte[] bs) {
-        char[] cs = "0123456789abcdef".toCharArray();
-        StringBuilder sb = new StringBuilder(bs.length * 2);
-        for (byte b : bs) {
-            sb.append(cs[(b >> 4) & 0xF]).append(cs[b & 0xF]);
-        }
-        return sb.toString();
     }
 
     private static String shortMsg(Throwable t) {

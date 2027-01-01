@@ -1,10 +1,9 @@
 {
-  "version": "4.5",
-  "versionCode": 116,
-  "zipUrl": "https://raw.githubusercontent.com/USAMA6878786/BeeTap/main/BeeTap-v4.5.apk",
+  "version": "4.6",
+  "versionCode": 117,
+  "zipUrl": "https://raw.githubusercontent.com/USAMA6878786/BeeTap/main/BeeTap-v4.6.apk",
   "changelog": "https://raw.githubusercontent.com/USAMA6878786/BeeTap/main/CHANGELOG.md",
-  "notes": "### 更新功能重做 + 自动检查更新\n- 设置页底部新增「版本与更新」卡片：显示当前版本、上次检查状态与徽标（可更新 / 最新 / 检查中 / 重试），点按进入独立的「软件更新」页。\n- 「软件更新」页：\n  - 顶部主卡显示版本状态（发现新版本 / 已是最新 / 检查失败 / 尚未检查）与「当前 → 最新」版本号；\n  - 版本信息（安装包大小、发布日期、新版本号）与**更新内容**（读取 update.json 的 notes 或 GitHub Release 说明并排版显示），可跳转发布页；\n  - **应用内下载**：进度条 + 百分比 + 已下载/总大小 + 实时速度，可取消；边下边校验 **SHA-256**（与 update.json 的 sha256 比对），校验失败自动删除并提示；下载完成直接调起**系统安装器**覆盖安装（通过内置只读 ApkProvider 以 content:// 临时授权，不依赖 AndroidX）；\n  - 首次安装需允许「安装未知应用」，未授权时自动跳转系统设置并在返回后继续；签名一致可直接覆盖安装，无需卸载；\n  - 「忽略此版本」不再自动提醒/通知该版本（仍可手动更新），可随时恢复。\n- **自动检查更新**（无开关）：每次 BeeTap 模块进程冷启动时（`BeeApp.onCreate`），在后台**静默检查一次**（不弹界面/提示）；发现新版本发系统通知（渠道「软件更新」，同一版本只通知一次，可忽略该版本）。\n- `update.json` 扩展字段：`versionCode` / `notes` / `sha256` / `size` / `publishedAt`（旧格式仍兼容）；GitHub Releases API 兜底时同时解析 Release 说明与资产大小。\n- 新增权限 `REQUEST_INSTALL_PACKAGES`（应用内更新调起系统安装器）。",
-  "sha256": "b988d12cd698b1090deebae63b2ed749668536ef619e7958b4dcee00bba763cc",
+  "notes": "### 更新功能微调：去掉 SHA-256 校验与更新页底部说明\n- 移除更新包的 SHA-256 校验：`UpdateCheck` 不再解析 `sha256` 字段，`UpdateDownloader` 不再计算/比对哈希（下载完成后只比对文件大小是否与更新源一致），`UpdateCenter` 不再缓存该字段，`update.json` 去掉 `sha256`。\n- 移除「软件更新」页底部那张说明卡片（自动检查更新 / 覆盖安装的说明文字）。",
   "size": 156794,
   "publishedAt": "2027-01-01"
 }

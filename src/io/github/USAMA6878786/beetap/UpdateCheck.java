@@ -29,7 +29,6 @@ import java.util.regex.Pattern;
  *   "zipUrl": "https://.../BeeTap-v4.5.apk",
  *   "changelog": "https://.../CHANGELOG.md",
  *   "notes": "本次更新说明（纯文本，可多行）",
- *   "sha256": "安装包 SHA-256（十六进制）",
  *   "size": 144506,
  *   "publishedAt": "2027-01-01"
  * }
@@ -82,8 +81,6 @@ final class UpdateCheck {
         final String pageUrl;
         /** 更新说明（纯文本，没有就是 null）。 */
         final String notes;
-        /** 安装包 SHA-256（小写十六进制，没有就是 null）。 */
-        final String sha256;
         /** 安装包大小（字节，未知 -1）。 */
         final long size;
         /** 发布日期（形如 2027-01-01，未知 null）。 */
@@ -94,7 +91,7 @@ final class UpdateCheck {
         final String source;
 
         Info(boolean ok, String latest, int latestCode, String apkUrl, String pageUrl,
-             String notes, String sha256, long size, String publishedAt,
+             String notes, long size, String publishedAt,
              String error, String source) {
             this.ok = ok;
             this.latest = latest;
@@ -102,7 +99,6 @@ final class UpdateCheck {
             this.apkUrl = apkUrl;
             this.pageUrl = pageUrl;
             this.notes = notes == null || notes.length() == 0 ? null : notes;
-            this.sha256 = sha256 == null || sha256.length() == 0 ? null : sha256.toLowerCase();
             this.size = size;
             this.publishedAt = publishedAt;
             this.error = error;
@@ -111,7 +107,7 @@ final class UpdateCheck {
 
         /** 失败结果的便捷构造。 */
         static Info fail(String error, String source) {
-            return new Info(false, null, 0, null, null, null, null, -1L, null, error, source);
+            return new Info(false, null, 0, null, null, null, -1L, null, error, source);
         }
     }
 
@@ -187,11 +183,6 @@ final class UpdateCheck {
             if (notes != null && notes.length() > 6000) {
                 notes = notes.substring(0, 6000) + "\n…";
             }
-            String sha = null;
-            Matcher dm = Pattern.compile("sha256:([0-9a-fA-F]{64})").matcher(body);
-            if (dm.find()) {
-                sha = dm.group(1);
-            }
             long size = -1L;
             Matcher sm = Pattern.compile(
                     "\"size\"\\s*:\\s*(\\d+)[^{}]*?\"browser_download_url\"\\s*:\\s*\"[^\"]+\\.apk\"")
@@ -207,7 +198,7 @@ final class UpdateCheck {
             int code = (int) num(body, "versionCode");
             Logx.i("[update] API: tag=" + tag + " -> " + version + " code=" + code
                     + " apk=" + apk + " size=" + size);
-            return new Info(true, version, code, apk, page, notes, sha, size, pub,
+            return new Info(true, version, code, apk, page, notes, size, pub,
                     null, "api");
         } catch (Throwable t) {
             return Info.fail(shortMsg(t), "api");
@@ -265,7 +256,7 @@ final class UpdateCheck {
         return Info.fail(lastErr.get(), "json");
     }
 
-    /** 两条都成功：版本号更高的优先（同版本优先带 sha256/notes 的那条）。 */
+    /** 两条都成功：版本号更高的优先（同版本优先带更新说明的那条）。 */
     private static Info preferHigher(Info a, Info b) {
         int ca = a.latestCode;
         int cb = b.latestCode;
@@ -276,8 +267,8 @@ final class UpdateCheck {
         if (cmp != 0) {
             return cmp > 0 ? a : b;
         }
-        boolean aRich = a.sha256 != null && a.notes != null;
-        boolean bRich = b.sha256 != null && b.notes != null;
+        boolean aRich = a.notes != null && a.apkUrl != null;
+        boolean bRich = b.notes != null && b.apkUrl != null;
         if (aRich != bRich) {
             return aRich ? a : b;
         }
@@ -308,17 +299,12 @@ final class UpdateCheck {
                     }
                     int code = (int) num(body, "versionCode");
                     long size = num(body, "size");
-                    String sha = str(body, "sha256");
-                    if (sha != null && sha.length() != 64) {
-                        Logx.w("[update] sha256 字段长度异常，已忽略");
-                        sha = null;
-                    }
                     String notes = str(body, "notes");
                     String pub = str(body, "publishedAt");
                     String page = str(body, "pageUrl");
                     Logx.i("[update] update.json/" + tag + "（" + hostOf(url) + "）: version=" + ver
                             + " code=" + code + " apk=" + apk + " size=" + size);
-                    out.set(new Info(true, normalize(ver), code, apk, page, notes, sha, size,
+                    out.set(new Info(true, normalize(ver), code, apk, page, notes, size,
                             pub, null, "json-" + tag + "（" + hostOf(url) + "）"));
                 } catch (Throwable t2) {
                     lastErr.set(shortMsg(t2));

@@ -31,7 +31,7 @@ import java.util.Date;
 import java.util.Locale;
 
 /**
- * 「软件更新」页：版本状态、更新内容、下载进度、校验与安装。
+ * 「软件更新」页：版本状态、更新内容、下载进度与安装。
  *
  * <p>状态机（{@link #state}）：
  * <ul>
@@ -39,7 +39,7 @@ import java.util.Locale;
  *   <li>CHECKING：正在联网查询；</li>
  *   <li>UP_TO_DATE：已是最新；</li>
  *   <li>FOUND：发现新版本（或下载失败/已取消后的停留态）；</li>
- *   <li>DOWNLOADING / READY：下载中 / 已下载校验通过待安装；</li>
+ *   <li>DOWNLOADING / READY：下载中 / 已下载完成待安装；</li>
  *   <li>ERROR：检查更新失败。</li>
  * </ul>
  * 检查在 {@link UpdateCenter} 后台线程进行，完成后发包内广播，本页收到后重绘。
@@ -341,10 +341,6 @@ public class UpdateActivity extends Activity {
         secRow.addView(btnIgnore, ilp);
         actionCard.addView(secRow, Ui.lp(-1, -2, 0, 10, 0, 0));
 
-        LinearLayout tips = Ui.card(this, root, null);
-        tips.addView(Ui.caption(this,
-                "自动检查更新：每次 BeeTap 冷启动时后台静默检查一次，发现新版本会发通知提醒。"
-                        + "安装包会校验 SHA-256，签名一致可直接覆盖安装，无需卸载。"));
         return scroll;
     }
 
@@ -403,14 +399,14 @@ public class UpdateActivity extends Activity {
             btnIgnore.setVisibility(View.GONE);
             hint.setVisibility(View.VISIBLE);
             if (state == ST_DOWNLOADING) {
-                hint.setText("下载完成后会自动校验 SHA-256 并调起系统安装器。");
+                hint.setText("下载完成后会自动调起系统安装器。");
                 hint.setTextColor(Ui.ON_SURFACE_VARIANT);
             } else if (!installLaunched) {
                 if (downloadError != null && downloadError.length() > 0) {
                     hint.setText(downloadError);
                     hint.setTextColor(COLOR_ERROR);
                 } else {
-                    hint.setText("安装包已下载并通过校验，点「安装更新」调起系统安装器。");
+                    hint.setText("安装包已下载完成，点「安装更新」调起系统安装器。");
                     hint.setTextColor(Ui.ON_SURFACE_VARIANT);
                 }
             }

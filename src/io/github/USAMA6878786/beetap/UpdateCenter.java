@@ -49,7 +49,6 @@ final class UpdateCenter {
         static final String APK_URL = "apk_url";
         static final String PAGE_URL = "page_url";
         static final String NOTES = "notes";
-        static final String SHA256 = "sha256";
         static final String SIZE = "size";
         static final String PUBLISHED_AT = "published_at";
         static final String SOURCE = "source";
@@ -107,7 +106,6 @@ final class UpdateCenter {
                     p.getString(K.APK_URL, null),
                     p.getString(K.PAGE_URL, null),
                     p.getString(K.NOTES, null),
-                    p.getString(K.SHA256, null),
                     p.getLong(K.SIZE, -1L),
                     p.getString(K.PUBLISHED_AT, null),
                     null,
@@ -227,7 +225,6 @@ final class UpdateCenter {
                                 .putString(K.APK_URL, info.apkUrl == null ? "" : info.apkUrl)
                                 .putString(K.PAGE_URL, info.pageUrl == null ? "" : info.pageUrl)
                                 .putString(K.NOTES, info.notes == null ? "" : info.notes)
-                                .putString(K.SHA256, info.sha256 == null ? "" : info.sha256)
                                 .putLong(K.SIZE, info.size)
                                 .putString(K.PUBLISHED_AT, info.publishedAt == null ? "" : info.publishedAt)
                                 .putString(K.SOURCE, info.source == null ? "" : info.source)
