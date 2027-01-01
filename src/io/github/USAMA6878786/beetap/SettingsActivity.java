@@ -2,9 +2,11 @@ package io.github.USAMA6878786.beetap;
 
 import android.app.Activity;
 import android.appwidget.AppWidgetManager;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.os.Bundle;
@@ -37,6 +39,18 @@ public class SettingsActivity extends Activity {
 
     /** 上一次探测宿主有没有答复（只用于"重启窗口期内继续重探"这一段逻辑）。 */
     private volatile boolean hostAnswered = false;
+
+    /** 设置页「版本与更新」卡片的状态文字与右侧徽标（随检查结果刷新）。 */
+    private TextView updateStateView;
+    private TextView updateBadgeView;
+    private boolean updateReceiverOn = false;
+
+    private final BroadcastReceiver updateReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            refreshUpdateCard();
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -198,6 +212,21 @@ public class SettingsActivity extends Activity {
                     }
                 });
 
+        // 自动检查更新：设置页打开 / 常驻服务运行时按 24 小时节流联网查询，发现新版本会通知。
+        Ui.switchRow(this, behaviorCard, "自动检查更新",
+                "每天检查一次，有新版本时通知",
+                UpdateCenter.autoCheckEnabled(this), new Ui.OnToggle() {
+                    @Override
+                    public void onToggle(boolean on) {
+                        UpdateCenter.setAutoCheckEnabled(SettingsActivity.this, on);
+                        Logx.i("[settings] auto-check-update set to " + on);
+                        if (on) {
+                            UpdateCenter.maybeAutoCheck(SettingsActivity.this);
+                        }
+                        refreshUpdateCard();
+                    }
+                });
+
         // 接管 AI 识别：模块在本地架代理，代替蜜蜂记账去访问 AI。
         // 关掉就停掉代理 —— 宿主侧的钩子只探测端口通不通，探测不到就回到直连（旧行为）。
         Ui.switchRow(this, behaviorCard, "接管 AI 识别",
@@ -249,12 +278,42 @@ public class SettingsActivity extends Activity {
                 showText("使用说明", GUIDE);
             }
         });
-        Ui.listItem(this, helpCard, "检查更新", new View.OnClickListener() {
+        // ---------------- 版本与更新 ----------------
+        LinearLayout updateCard = Ui.card(this, root, "版本与更新");
+        LinearLayout updateRow = Ui.row(this);
+        updateRow.setClickable(true);
+        updateRow.setFocusable(true);
+        updateRow.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x148A5100), null, null));
+        LinearLayout updateLeft = new LinearLayout(this);
+        updateLeft.setOrientation(LinearLayout.VERTICAL);
+        updateLeft.addView(Ui.rowTitle(this, "BeeTap v" + versionName()
+                + "（" + versionCode() + "）"));
+        updateStateView = Ui.caption(this, "");
+        updateLeft.addView(updateStateView, Ui.lp(-1, -2, 0, 2, 0, 0));
+        updateRow.addView(updateLeft, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        updateBadgeView = new TextView(this);
+        updateBadgeView.setTextSize(12.5f);
+        updateBadgeView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        updateBadgeView.setIncludeFontPadding(false);
+        updateBadgeView.setPadding(Ui.dp(this, 12), Ui.dp(this, 6),
+                Ui.dp(this, 12), Ui.dp(this, 6));
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ulp.leftMargin = Ui.dp(this, 12);
+        updateRow.addView(updateBadgeView, ulp);
+        updateRow.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                checkUpdate();
+                startActivity(new Intent(SettingsActivity.this, UpdateActivity.class));
             }
         });
+        updateCard.addView(updateRow);
+        refreshUpdateCard();
+        UpdateCenter.ensureChannel(this);
+        UpdateCenter.maybeAutoCheck(this);
+
         // 首次打开就申请通知权限（没有它，截图成功/失败的 Toast 会被系统吞掉）。
         // 「帮助」里不再放那一行状态：授权本身只在第一次打开时需要，之后它在不在
         // 都不影响截图和记账，摆在页面上只会让人去研究一个不影响结果的开关。
@@ -350,6 +409,8 @@ public class SettingsActivity extends Activity {
             + "不用再手动去任务中心点「删除」。已入账、待确认的任务不受影响。\n\n"
             + "记完即显示：只要蜜蜂记账界面还开着，截图识别会直接交给它自己的界面引擎处理，"
             + "AI 入账成功后当前明细列表与汇总自动显示最新一笔，不用重启蜜蜂记账，界面也不会闪。\n\n"
+            + "「自动检查更新」：默认每天检查一次，发现新版本会发通知；设置页底部「版本与更新」点进去可以查看更新内容，"
+            + "应用内下载（带进度、SHA-256 校验）后直接调起系统安装器覆盖安装。\n\n"
             + "整个过程：收起面板 → 等 0.1 秒 → BeeTap 截屏 → 弹「截图成功」→ BeeTap 派发并代发 AI 请求 → "
             + "蜜蜂记账解析落库 → BeeTap 删图。\n\n"
             + "从点击到删图实测约 4~7 秒，大头在 AI 识别（3~5 秒）；连点时会排队，逐个处理。";
@@ -358,6 +419,98 @@ public class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         probeHost();
+        try {
+            IntentFilter f = new IntentFilter(UpdateCenter.ACTION_STATE);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(updateReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(updateReceiver, f);
+            }
+            updateReceiverOn = true;
+        } catch (Throwable ignored) {
+            updateReceiverOn = false;
+        }
+        refreshUpdateCard();
+        UpdateCenter.maybeAutoCheck(this);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (updateReceiverOn) {
+            try {
+                unregisterReceiver(updateReceiver);
+            } catch (Throwable ignored) {
+            }
+            updateReceiverOn = false;
+        }
+    }
+
+    /** 设置页「版本与更新」卡片：显示当前版本、是否有新版本、上次检查状态。 */
+    private void refreshUpdateCard() {
+        if (updateStateView == null || updateBadgeView == null) {
+            return;
+        }
+        UpdateCheck.Info info = UpdateCenter.cached(this);
+        boolean newer = UpdateCheck.isNewer(info);
+        boolean ignored = UpdateCenter.isIgnored(this, info);
+        boolean checking = UpdateCenter.isChecking();
+        String err = UpdateCenter.lastError(this);
+        long t = UpdateCenter.lastCheckAt(this);
+
+        String state;
+        String badge;
+        boolean highlight = false;
+        if (newer && !ignored) {
+            state = "发现新版本 v" + info.latest + " · 点按查看更新内容";
+            badge = "可更新";
+            highlight = true;
+        } else if (newer) {
+            state = "已忽略 v" + info.latest + " · 点按可手动更新";
+            badge = "已忽略";
+        } else if (info.ok) {
+            state = "已是最新版本"
+                    + (t > 0 ? " · 上次检查 " + fmtUpdateTime(t) : "");
+            badge = "最新";
+            if (checking) {
+                state = "正在检查更新…";
+                badge = "检查中";
+            }
+        } else if (checking) {
+            state = "正在检查更新…";
+            badge = "检查中";
+        } else if (err != null && err.length() > 0) {
+            state = "检查失败：" + err + " · 点按重试";
+            badge = "重试";
+        } else {
+            state = UpdateCenter.autoCheckEnabled(this)
+                    ? "尚未检查 · 点按进入更新页"
+                    : "自动检查已关闭 · 点按手动检查";
+            badge = "检查";
+        }
+        updateStateView.setText(state);
+        updateBadgeView.setText(badge);
+        int bg = highlight ? Ui.PRIMARY : Ui.PRIMARY_CONTAINER;
+        int fg = highlight ? Ui.ON_PRIMARY : Ui.ON_PRIMARY_CONTAINER;
+        updateBadgeView.setBackground(Ui.rounded(bg, 14, this));
+        updateBadgeView.setTextColor(fg);
+    }
+
+    private static String fmtUpdateTime(long ms) {
+        try {
+            return new java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+                    .format(new java.util.Date(ms));
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private int versionCode() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (Throwable t) {
+            return BuildInfo.VERSION_CODE;
+        }
     }
 
     // ------------------------------------------------------------ 宿主
@@ -608,95 +761,6 @@ public class SettingsActivity extends Activity {
 
         // 重启宿主后请系统重新绑定一次磁贴：覆盖安装/强停之后磁贴容易"被晾着"（点了没反应）。
         ShotTileService.requestRefresh(this);
-    }
-
-    /**
-     * 「检查更新」：问一次 GitHub 上的最新发布，比版本号。
-     *
-     * <p>两条通道（API / update.json）见 {@link UpdateCheck}；这里只负责"后台问 → 前台说"。
-     * 不自动检查，只在用户点的时候查一次——模块平时不联网，这一点别破坏。
-     */
-    private void checkUpdate() {
-        Toast.makeText(this, "正在检查更新…", Toast.LENGTH_SHORT).show();
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                final UpdateCheck.Info info = UpdateCheck.fetch();
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        showUpdateResult(info);
-                    }
-                });
-            }
-        }, "bee-update-check").start();
-    }
-
-    /** 把检查结果说清楚：有新版本给下载入口，没有就一句话。 */
-    private void showUpdateResult(final UpdateCheck.Info info) {
-        final String cur = UpdateCheck.current();
-        if (!info.ok) {
-            android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this)
-                    .setTitle("检查失败")
-                    .setMessage("没拿到最新版本信息：\n" + info.error
-                            + "\n\n当前版本 v" + cur + "。稍后再试，或者直接去发布页看。")
-                    .setPositiveButton("知道了", null);
-            b.setNeutralButton("打开发布页", new android.content.DialogInterface.OnClickListener() {
-                @Override
-                public void onClick(android.content.DialogInterface d, int which) {
-                    openUrl("https://github.com/USAMA6878786/BeeTap/releases");
-                }
-            });
-            b.show();
-            return;
-        }
-
-        if (UpdateCheck.compare(info.latest, cur) > 0) {
-            android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this)
-                    .setTitle("发现新版本 v" + info.latest)
-                    .setMessage("当前 v" + cur + "，远端 v" + info.latest + "。\n\n"
-                            + "签名是一致的，下载后直接覆盖安装即可，不用卸载"
-                            + "（卸载会清掉 root 授权和 LSPosed 作用域）。")
-                    .setPositiveButton("下载 APK", new android.content.DialogInterface.OnClickListener() {
-                        @Override
-                        public void onClick(android.content.DialogInterface d, int which) {
-                            openUrl(info.apkUrl);
-                        }
-                    })
-                    .setNegativeButton("以后再说", null);
-            if (info.pageUrl != null) {
-                b.setNeutralButton("更新说明", new android.content.DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(android.content.DialogInterface d, int which) {
-                        openUrl(info.pageUrl);
-                    }
-                });
-            }
-            b.show();
-            return;
-        }
-
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("已是最新版本")
-                .setMessage("当前 v" + cur + "，远端 v" + info.latest + "。")
-                .setPositiveButton("知道了", null)
-                .show();
-    }
-
-    /** 用浏览器打开链接（下载 APK / 看说明都用它，不在应用内做下载器）。 */
-    private void openUrl(String url) {
-        if (url == null || url.length() == 0) {
-            showToast("没有可用的下载地址");
-            return;
-        }
-        try {
-            Intent i = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url));
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
-        } catch (Throwable t) {
-            Logx.w("[update] 打不开链接：" + t.getMessage());
-            showToast("打不开链接：" + t.getMessage());
-        }
     }
 
     // v2.20 删除：requestAddWidget() / showManualAddHint()

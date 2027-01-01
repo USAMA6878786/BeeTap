@@ -58,6 +58,9 @@
     -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- 应用内下载更新包后调起系统安装器覆盖安装（Android 8+ 需声明，缺省时安装器不认授权）。 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!--
         接管 AI 交互后，模块要替宿主把「视觉识别」那次请求扛下来（6~10 秒）。
         这段时间必须保持 CPU 醒着，否则深度睡眠里 socket 会停摆。
@@ -147,6 +150,24 @@
             android:exported="false"
             android:label="@string/widget_label"
             android:theme="@android:style/Theme.DeviceDefault.Light" />
+
+        <!-- 软件更新页：版本状态、更新内容、下载进度、校验与安装。
+             configChanges 防止下载进度中因横竖屏重建导致 Activity 销毁、下载线程被取消。 -->
+        <activity
+            android:name=".UpdateActivity"
+            android:exported="false"
+            android:label="软件更新"
+            android:launchMode="singleTop"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:theme="@style/BeeCountSettings" />
+
+        <!-- 只读 APK 提供者（替代 AndroidX FileProvider）：
+             把应用私有目录 files/update 下的安装包以 content:// 临时授权给系统安装器。 -->
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="io.github.USAMA6878786.beetap.apkprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <!--
             常驻服务：让模块进程不被系统回收。

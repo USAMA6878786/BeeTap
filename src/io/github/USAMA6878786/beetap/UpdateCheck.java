@@ -9,9 +9,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * 「检查更新」：问一次 GitHub，比较版本号。
+ * 更新源的拉取与解析：问 GitHub（update.json 为主、Releases API 兜底），归一化版本号。
  *
- * <h3>为什么两条路（v4.0 起以 update.json 为准）</h3>
+ * <h3>两条路</h3>
  * <ul>
  *   <li><b>仓库里的 {@code update.json}</b>——几十字节的小文件，走 raw.githubusercontent，
  *       没有限速。v4.0 起 APK 改为**随仓库分发**（raw 直链），它就是唯一权威：
@@ -21,13 +21,28 @@ import java.util.regex.Pattern;
  * </ul>
  * 先走 update.json（权威），失败再走 Releases API；两条都不通才算"检查失败"。
  *
+ * <h3>update.json 字段（v4.5 起）</h3>
+ * <pre>
+ * {
+ *   "version": "4.5",
+ *   "versionCode": 116,
+ *   "zipUrl": "https://.../BeeTap-v4.5.apk",
+ *   "changelog": "https://.../CHANGELOG.md",
+ *   "notes": "本次更新说明（纯文本，可多行）",
+ *   "sha256": "安装包 SHA-256（十六进制）",
+ *   "size": 144506,
+ *   "publishedAt": "2027-01-01"
+ * }
+ * </pre>
+ * 老格式只有 version / zipUrl / changelog 也能用：缺的字段留空，展示时自动省略。
+ *
  * <h3>为什么不用 JSON 库</h3>
  * 这个模块是 javac 直接对着 android.jar 编译的，没有任何第三方依赖。
- * 这里只需要三个字段，用正则从原文里抠出来比引入 gson 划算得多。
+ * 这里只需要几个字段，用正则从原文里抠出来比引入 gson 划算得多。
  */
 final class UpdateCheck {
 
-    /** 权威来源：仓库里的 update.json（随版本一起提交，LSPosed 也读它）。 */
+    /** 兜底：GitHub 最新 Release。 */
     private static final String API =
             "https://api.github.com/repos/USAMA6878786/BeeTap/releases/latest";
 
@@ -48,7 +63,7 @@ final class UpdateCheck {
      * 单条请求的超时。9 秒太长：raw 被墙时是"黑洞式"超时（连接挂着不动），
      * 串行试两条就是 18 秒起步，用户感觉就是"点了半天没反应"。5 秒足够判定死活。
      */
-    private static final int TIMEOUT_MS = 5_000;
+    static final int TIMEOUT_MS = 5_000;
 
     /** 两条镜像并行竞速的总等待上限。超时后放弃（后面还有 Releases 兜底）。 */
     private static final long JSON_RACE_MS = 7_000L;
@@ -57,30 +72,67 @@ final class UpdateCheck {
     static final class Info {
         /** 是否拿到了远端版本信息。false 时只有 {@link #error} 有意义。 */
         final boolean ok;
-        /** 远端版本名，形如 "2.73"（去掉了 tag 的 v 前缀）。 */
+        /** 远端版本名，形如 "4.5"（去掉了 tag 的 v 前缀）。 */
         final String latest;
+        /** 远端 versionCode；未知为 0。 */
+        final int latestCode;
         /** APK 直链（没有就是 null）。 */
         final String apkUrl;
         /** 发布页/说明页（没有就是 null）。 */
         final String pageUrl;
+        /** 更新说明（纯文本，没有就是 null）。 */
+        final String notes;
+        /** 安装包 SHA-256（小写十六进制，没有就是 null）。 */
+        final String sha256;
+        /** 安装包大小（字节，未知 -1）。 */
+        final long size;
+        /** 发布日期（形如 2027-01-01，未知 null）。 */
+        final String publishedAt;
         /** 失败原因（给人看的）。 */
         final String error;
         /** 用的是哪条通道，写日志用。 */
         final String source;
 
-        Info(boolean ok, String latest, String apkUrl, String pageUrl, String error, String source) {
+        Info(boolean ok, String latest, int latestCode, String apkUrl, String pageUrl,
+             String notes, String sha256, long size, String publishedAt,
+             String error, String source) {
             this.ok = ok;
             this.latest = latest;
+            this.latestCode = Math.max(0, latestCode);
             this.apkUrl = apkUrl;
             this.pageUrl = pageUrl;
+            this.notes = notes == null || notes.length() == 0 ? null : notes;
+            this.sha256 = sha256 == null || sha256.length() == 0 ? null : sha256.toLowerCase();
+            this.size = size;
+            this.publishedAt = publishedAt;
             this.error = error;
             this.source = source;
+        }
+
+        /** 失败结果的便捷构造。 */
+        static Info fail(String error, String source) {
+            return new Info(false, null, 0, null, null, null, null, -1L, null, error, source);
         }
     }
 
     /** 当前安装的版本名（构建时注入的，见 build.sh 的 BuildInfo）。 */
     static String current() {
         return BuildInfo.VERSION_NAME;
+    }
+
+    /**
+     * 远端是否比当前安装的版本新。
+     *
+     * <p>优先比 versionCode（更可靠：版本名可能跳号）；远端没给 versionCode 时退回比版本名。
+     */
+    static boolean isNewer(Info info) {
+        if (info == null || !info.ok) {
+            return false;
+        }
+        if (info.latestCode > 0) {
+            return info.latestCode > BuildInfo.VERSION_CODE;
+        }
+        return compare(info.latest, current()) > 0;
     }
 
     /**
@@ -109,7 +161,7 @@ final class UpdateCheck {
                     ok.compareAndSet(null, info);
                     firstOk.countDown();
                 } else {
-                    lastErr.set(info.error);
+                    lastErr.compareAndSet("所有源都不可达", info.error);
                 }
             }
         }, "bee-update-json");
@@ -124,7 +176,7 @@ final class UpdateCheck {
                     ok.compareAndSet(null, info);
                     firstOk.countDown();
                 } else {
-                    lastErr.set(info.error);
+                    lastErr.compareAndSet("所有源都不可达", info.error);
                 }
             }
         }, "bee-update-api");
@@ -143,31 +195,59 @@ final class UpdateCheck {
         Info found = ok.get();
         if (found != null) {
             Logx.i("[update] 完成 用时 " + (System.currentTimeMillis() - t0)
-                    + "ms（" + found.source + "）");
+                    + "ms（" + found.source + "） latest=" + found.latest
+                    + " code=" + found.latestCode + " size=" + found.size);
             return found;
         }
         Logx.w("[update] 全部失败 用时 " + (System.currentTimeMillis() - t0)
                 + "ms：" + lastErr.get());
-        return new Info(false, null, null, null, lastErr.get(), "none");
+        return Info.fail(lastErr.get(), "none");
     }
 
     private static Info tryApi() {
         try {
             String body = http(API);
             if (body == null) {
-                return new Info(false, null, null, null, "连不上 GitHub", "api");
+                return Info.fail("连不上 GitHub", "api");
             }
-            String tag = pick(body, "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+            String tag = str(body, "tag_name");
             if (tag == null || tag.length() == 0) {
-                return new Info(false, null, null, null, "GitHub 返回里没有版本号", "api");
+                return Info.fail("GitHub 返回里没有版本号", "api");
             }
-            String apk = pick(body, "\"browser_download_url\"\\s*:\\s*\"([^\"]+\\.apk)\"");
-            String page = pick(body, "\"html_url\"\\s*:\\s*\"(https://github\\.com/[^\"]+/releases/tag/[^\"]+)\"");
+            String apk = str(body, "browser_download_url");
+            String page = str(body, "html_url");
+            if (page == null || !page.contains("/releases/tag/")) {
+                page = "https://github.com/USAMA6878786/BeeTap/releases";
+            }
+            String notes = str(body, "body");
+            // 发布说明里可能有大量 Markdown，截断到合理长度（界面也放不下几千行）
+            if (notes != null && notes.length() > 6000) {
+                notes = notes.substring(0, 6000) + "\n…";
+            }
+            String sha = null;
+            Matcher dm = Pattern.compile("sha256:([0-9a-fA-F]{64})").matcher(body);
+            if (dm.find()) {
+                sha = dm.group(1);
+            }
+            long size = -1L;
+            Matcher sm = Pattern.compile(
+                    "\"size\"\\s*:\\s*(\\d+)[^{}]*?\"browser_download_url\"\\s*:\\s*\"[^\"]+\\.apk\"")
+                    .matcher(body);
+            if (sm.find()) {
+                size = parseLong(sm.group(1), -1L);
+            }
+            String pub = str(body, "published_at");
+            if (pub != null && pub.length() >= 10) {
+                pub = pub.substring(0, 10);
+            }
             String version = normalizeVersion(tag);
-            Logx.i("[update] API: tag=" + tag + " -> " + version + " apk=" + apk);
-            return new Info(true, version, apk, page, null, "api");
+            int code = (int) num(body, "versionCode");
+            Logx.i("[update] API: tag=" + tag + " -> " + version + " code=" + code
+                    + " apk=" + apk + " size=" + size);
+            return new Info(true, version, code, apk, page, notes, sha, size, pub,
+                    null, "api");
         } catch (Throwable t) {
-            return new Info(false, null, null, null, shortMsg(t), "api");
+            return Info.fail(shortMsg(t), "api");
         }
     }
 
@@ -201,16 +281,27 @@ final class UpdateCheck {
                             Logx.w("[update] " + lastErr.get());
                             return;
                         }
-                        String tag = pick(body, "\"version\"\\s*:\\s*\"([^\"]+)\"");
-                        String apk = pick(body, "\"zipUrl\"\\s*:\\s*\"([^\"]+)\"");
+                        String tag = str(body, "version");
+                        String apk = str(body, "zipUrl");
                         if (tag == null || tag.length() == 0) {
                             lastErr.set("update.json 里没有版本号（" + hostOf(url) + "）");
                             Logx.w("[update] " + lastErr.get());
                             return;
                         }
+                        int code = (int) num(body, "versionCode");
+                        long size = num(body, "size");
+                        String sha = str(body, "sha256");
+                        if (sha != null && sha.length() != 64) {
+                            Logx.w("[update] sha256 字段长度异常，已忽略");
+                            sha = null;
+                        }
+                        String notes = str(body, "notes");
+                        String pub = str(body, "publishedAt");
+                        String page = str(body, "pageUrl");
                         Logx.i("[update] update.json（" + hostOf(url) + "）: version=" + tag
-                                + " apk=" + apk);
-                        ok.set(new Info(true, normalize(tag), apk, null, null,
+                                + " code=" + code + " apk=" + apk + " size=" + size);
+                        ok.compareAndSet(null, new Info(true, normalize(tag), code, apk,
+                                page, notes, sha, size, pub, null,
                                 "json（" + hostOf(url) + "）"));
                         firstOk.countDown();
                     } catch (Throwable t2) {
@@ -235,7 +326,7 @@ final class UpdateCheck {
         if (found != null) {
             return found;
         }
-        return new Info(false, null, null, null, lastErr.get(), "json");
+        return Info.fail(lastErr.get(), "json");
     }
 
     /** 只为日志取个短名，别把整串 URL 打出来。 */
@@ -251,7 +342,7 @@ final class UpdateCheck {
      * 版本号归一：既要去掉 {@code v} 前缀，也要处理 LSP 模块仓库的 tag 约定。
      *
      * <p>Xposed-Modules-Repo 的 release tag 是 {@code <versionCode>-<versionName>}
-     * （例如 {@code 110-4.0}），直接拿去比较会得到"110 > 4 → 有新版本"的假警报。
+     * （例如 {@code 115-4.4}），直接拿去比较会得到"115 > 4 → 有新版本"的假警报。
      * 这里取最后一个 {@code -} 之后的部分。
      */
     private static String normalizeVersion(String tag) {
@@ -263,7 +354,7 @@ final class UpdateCheck {
         return s;
     }
 
-    /** {@code v2.73} → {@code 2.73}。 */
+    /** {@code v4.5} → {@code 4.5}。 */
     private static String normalize(String tag) {
         String s = tag.trim();
         if (s.startsWith("v") || s.startsWith("V")) {
@@ -275,8 +366,8 @@ final class UpdateCheck {
     /**
      * 版本号比较：{@code remote > current} 返回正数，相等 0，更旧返回负数。
      *
-     * <p>按点分段逐段比数字（2.72 vs 2.9 要判对，不能按字符串比）。
-     * 段数不同时短的一方补 0，于是 "2.72" == "2.72.0"。
+     * <p>按点分段逐段比数字（4.9 vs 4.10 要判对，不能按字符串比）。
+     * 段数不同时短的一方补 0，于是 "4.5" == "4.5.0"。
      */
     static int compare(String remote, String current) {
         if (remote == null || current == null) {
@@ -286,8 +377,8 @@ final class UpdateCheck {
         String[] b = current.split("\\.");
         int n = Math.max(a.length, b.length);
         for (int i = 0; i < n; i++) {
-            int x = i < a.length ? num(a[i]) : 0;
-            int y = i < b.length ? num(b[i]) : 0;
+            int x = i < a.length ? numByInt(a[i]) : 0;
+            int y = i < b.length ? numByInt(b[i]) : 0;
             if (x != y) {
                 return x > y ? 1 : -1;
             }
@@ -295,7 +386,7 @@ final class UpdateCheck {
         return 0;
     }
 
-    private static int num(String s) {
+    private static int numByInt(String s) {
         try {
             return Integer.parseInt(s.replaceAll("[^0-9].*$", ""));
         } catch (Throwable t) {
@@ -303,9 +394,97 @@ final class UpdateCheck {
         }
     }
 
-    private static String pick(String body, String regex) {
-        Matcher m = Pattern.compile(regex).matcher(body);
-        return m.find() ? m.group(1) : null;
+    // ---------------------------------------------------------------- 极简 JSON 取值
+
+    /** 取字符串字段（带 JSON 反转义）。找不到返回 null。 */
+    private static String str(String body, String key) {
+        try {
+            Matcher m = Pattern.compile("\"" + Pattern.quote(key)
+                    + "\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").matcher(body);
+            if (!m.find()) {
+                return null;
+            }
+            return unescape(m.group(1));
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    /** 取数字字段。找不到或解析失败返回 -1 / 0。 */
+    private static long num(String body, String key) {
+        try {
+            Matcher m = Pattern.compile("\"" + Pattern.quote(key)
+                    + "\"\\s*:\\s*(-?\\d+)").matcher(body);
+            if (!m.find()) {
+                return -1L;
+            }
+            return parseLong(m.group(1), -1L);
+        } catch (Throwable t) {
+            return -1L;
+        }
+    }
+
+    private static long parseLong(String s, long def) {
+        try {
+            return Long.parseLong(s);
+        } catch (Throwable t) {
+            return def;
+        }
+    }
+
+    /** 处理 JSON 字符串里的转义（引号、反斜杠、\n、\r、\t、\b、\f、四位的 u 转义）。 */
+    private static String unescape(String s) {
+        if (s == null || s.indexOf('\\') < 0) {
+            return s;
+        }
+        StringBuilder sb = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c != '\\' || i + 1 >= s.length()) {
+                sb.append(c);
+                continue;
+            }
+            char n = s.charAt(++i);
+            switch (n) {
+                case 'n':
+                    sb.append('\n');
+                    break;
+                case 'r':
+                    sb.append('\r');
+                    break;
+                case 't':
+                    sb.append('\t');
+                    break;
+                case 'b':
+                    sb.append('\b');
+                    break;
+                case 'f':
+                    sb.append('\f');
+                    break;
+                case '"':
+                case '\\':
+                case '/':
+                    sb.append(n);
+                    break;
+                case 'u':
+                    if (i + 4 < s.length()) {
+                        try {
+                            sb.append((char) Integer.parseInt(
+                                    s.substring(i + 1, i + 5), 16));
+                            i += 4;
+                        } catch (Throwable t) {
+                            sb.append("\\u");
+                        }
+                    } else {
+                        sb.append("\\u");
+                    }
+                    break;
+                default:
+                    sb.append(n);
+                    break;
+            }
+        }
+        return sb.toString();
     }
 
     /** 极简 GET：只认 200，超时短，失败返回 null。 */
