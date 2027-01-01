@@ -119,9 +119,19 @@ final class AiTakeover {
             if (newProviders == null) {
                 return null;
             }
+            // rewriteBinding 在「已经指向本地代理」时返回 null；这里必须回退成原值，
+            // 绝不能把 null 塞进返回的 Map —— 4.3.2 起宿主的 shared_preferences 插件
+            // 用 keySet + map.get + Objects.requireNonNull 遍历，遇到 null 值直接抛 NPE，
+            // 整个 App 卡在启动页（实测 getAllPrefs -> PlatformException）。
             String newBinding = rewriteBinding((String) bindObj);
+            if (newBinding == null) {
+                newBinding = (String) bindObj;
+            }
             Map<String, Object> out = new LinkedHashMap<String, Object>();
             for (Map.Entry<?, ?> e : raw.entrySet()) {
+                if (e.getKey() == null || e.getValue() == null) {
+                    continue;
+                }
                 out.put(String.valueOf(e.getKey()), e.getValue());
             }
             out.put(Const.K_AI_PROVIDERS, newProviders);
@@ -263,7 +273,9 @@ final class AiTakeover {
         try {
             JSONObject b = new JSONObject(json);
             if (LOCAL_ID.equals(b.optString("visionProviderId"))) {
-                return null;
+                // 已经指向本地代理（宿主可能把注入后的值写回了 prefs）：原样返回，
+                // 让调用方语义统一为「返回的总是可用的 JSON 字符串」。
+                return json;
             }
             b.put("visionProviderId", LOCAL_ID);
             return b.toString();

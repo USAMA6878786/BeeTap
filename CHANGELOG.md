@@ -1,5 +1,16 @@
 # 更新日志
 
+## v4.1.1
+
+### 修复：蜜蜂记账 4.3.2 卡在启动页
+- 根因：AI 接管钩子改写 `SharedPreferences.getAll()` 时，若宿主配置里
+  `visionProviderId` 已是本地代理 id（`beeshot_local`，宿主把注入后的值写回了 prefs），
+  `rewriteBinding()` 返回 null 并被直接塞进返回的 Map。
+- 蜜蜂记账 4.3.2 的 shared_preferences 插件改用 `keySet + map.get + Objects.requireNonNull`
+  遍历，遇到 null 值抛 NPE → Dart 侧 `PlatformException` → 启动初始化失败，卡在启动页「错误 / 重试」。
+- 修复：`rewriteBinding` 遇到已指向本地代理时原样返回原 JSON；复制原 Map 时跳过 null 值；
+  `rewriteAll` 不再可能返回含 null 的 Map。
+
 ## v4.1
 
 ### 桌面小组件：白色磨砂玻璃
