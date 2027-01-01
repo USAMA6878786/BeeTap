@@ -715,6 +715,14 @@ final class HostHeadlessEngine {
                             // 这一张结束了：看队列里还有没有连点排下的下一张，有就立刻续派。
                             // 不管上面是 success / error / notImplemented 都要续——
                             // 卡住一张不能把后面排队的全废掉。
+                            //
+                            // 顺带触发「自动清理未完成识别」：开关开着时，Dart 回执之后
+                            // 延迟几拍清掉 no_bill / failed / timeout / interrupted 任务
+                            // （Dart 可能还在收尾写库，所以不能立刻查）。
+                            try {
+                                AiTaskCleaner.onRecognitionFinished(appCtx);
+                            } catch (Throwable ignored) {
+                            }
                             final String next;
                             synchronized (QUEUE) {
                                 next = QUEUE.pollFirst();

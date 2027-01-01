@@ -65,13 +65,17 @@ final class DbWatcher {
                     try {
                         // 桌面上一个小组件都没有：没人看数字，不必每 1.5 秒去 stat 一次库。
                         // 降频到 5 秒，只保留"发现有小组件了没"这一个作用。
-                        if (widgetCount <= 0) {
+                        // 但如果「自动清理未完成识别」开关开着，仍要保持 1.5 秒轮询——
+                        // 任务表一变动就要尽快清理（很多用户桌面上并没有摆小组件）。
+                        if (widgetCount <= 0 && !AiTaskCleaner.isEnabled(app)) {
                             Thread.sleep(IDLE_POLL_MS);
                             continue;
                         }
                         long stamp = stampOf(app);
                         if (lastStamp >= 0L && stamp > lastStamp) {
                             long now = System.currentTimeMillis();
+                            // 库一变就延迟一小会儿去清理未完成识别任务（开关关着时是空操作）
+                            AiTaskCleaner.onDbChanged(app);
                             if (now - lastNotify >= DEBOUNCE_MS) {
                                 lastNotify = now;
                                 Logx.i("[dbwatch] database changed -> notify widget");

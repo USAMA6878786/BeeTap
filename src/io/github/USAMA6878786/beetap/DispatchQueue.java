@@ -184,6 +184,8 @@ final class DispatchQueue {
                 StringBuilder extras = new StringBuilder();
                 extras.append("--ez ").append(Const.EXTRA_AUTO_DELETE).append(' ')
                         .append(Prefs.autoDelete(app) ? "true" : "false");
+                extras.append(" --ez ").append(Const.EXTRA_AUTO_CLEAR_TASKS).append(' ')
+                        .append(Prefs.autoClearTasks(app) ? "true" : "false");
                 extras.append(" --es ").append(Const.EXTRA_PATH).append(' ').append(path);
                 RootShell.broadcast(Const.ACTION_HEADLESS, pkg, extras.toString(),
                         Intent.FLAG_RECEIVER_FOREGROUND
@@ -193,6 +195,7 @@ final class DispatchQueue {
                     Intent it = new Intent(Const.ACTION_HEADLESS);
                     it.setPackage(pkg);
                     it.putExtra(Const.EXTRA_AUTO_DELETE, Prefs.autoDelete(app));
+                    it.putExtra(Const.EXTRA_AUTO_CLEAR_TASKS, Prefs.autoClearTasks(app));
                     it.putExtra(Const.EXTRA_PATH, path);
                     it.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
                     app.sendBroadcast(it);

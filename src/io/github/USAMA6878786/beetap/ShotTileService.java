@@ -225,7 +225,9 @@ public class ShotTileService extends TileService {
                                     + " --ez " + Const.EXTRA_PRECISE + " "
                                     + "true"
                                     + " --ez " + Const.EXTRA_AUTO_DELETE + " "
-                                    + (Prefs.autoDelete(app) ? "true" : "false"),
+                                    + (Prefs.autoDelete(app) ? "true" : "false")
+                                    + " --ez " + Const.EXTRA_AUTO_CLEAR_TASKS + " "
+                                    + (Prefs.autoClearTasks(app) ? "true" : "false"),
                             Intent.FLAG_RECEIVER_FOREGROUND
                                     | Const.FLAG_RECEIVER_INCLUDE_BACKGROUND, null);
                     long spent = System.currentTimeMillis() - t0;
@@ -401,6 +403,7 @@ public class ShotTileService extends TileService {
             // 把设置页那个"推断着删"的开关搭这趟车送进宿主进程（见 Const.EXTRA_PRECISE）。
             arm.putExtra(Const.EXTRA_PRECISE, true);
             arm.putExtra(Const.EXTRA_AUTO_DELETE, Prefs.autoDelete(app));
+            arm.putExtra(Const.EXTRA_AUTO_CLEAR_TASKS, Prefs.autoClearTasks(app));
             arm.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
             app.sendBroadcast(arm);
             Logx.i("[tile] arm broadcast sent (backup channel)");

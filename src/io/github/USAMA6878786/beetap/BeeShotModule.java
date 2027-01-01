@@ -494,7 +494,13 @@ public class BeeShotModule extends XposedModule {
                 } catch (Throwable t) {
                     Logx.e("[hook] attach activity context failed", t);
                 }
-                return chain.proceed();
+                Object ret = chain.proceed();
+                try {
+                    // 界面（重新）创建：记录刷新基准，方便自动清理任务后判断要不要重建界面。
+                    AiTaskCleaner.onHostActivityCreated();
+                } catch (Throwable ignored) {
+                }
+                return ret;
             }
         });
     }
@@ -536,6 +542,39 @@ public class BeeShotModule extends XposedModule {
                 // 观察者是在位的，通知能及时到，不会因为超过 30 秒被判"旧图"丢掉。
                 HostRearm.afterDestroy(chain.getThisObject());
                 return r;
+            }
+        });
+
+        // 前台状态 + 「自动清理未完成识别」清完任务后，如果界面还画着旧的任务列表/横幅，
+        // 在回到前台时重建一次 Activity，让 Flutter 重新读库。
+        Method onResume = null;
+        Method onPause = null;
+        try {
+            Class<?> activity = Class.forName(Const.HOST_PKG + ".MainActivity", false, cl);
+            onResume = findMethod(activity, "onResume", new Class<?>[0]);
+            onPause = findMethod(activity, "onPause", new Class<?>[0]);
+        } catch (Throwable t) {
+            Logx.e("[hook] MainActivity.onResume/onPause lookup failed", t);
+        }
+        add("host-resume-refresh", onResume, new XposedInterface.Hooker() {
+            @Override
+            public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                Object r = chain.proceed();
+                try {
+                    AiTaskCleaner.onHostActivityResumed(chain.getThisObject());
+                } catch (Throwable ignored) {
+                }
+                return r;
+            }
+        });
+        add("host-pause-refresh", onPause, new XposedInterface.Hooker() {
+            @Override
+            public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                try {
+                    AiTaskCleaner.onHostActivityPaused();
+                } catch (Throwable ignored) {
+                }
+                return chain.proceed();
             }
         });
     }
@@ -669,11 +708,49 @@ public class BeeShotModule extends XposedModule {
             android.content.IntentFilter f =
                     new android.content.IntentFilter(Const.ACTION_HEADLESS);
             f.addAction(Const.ACTION_AI_MODE);
+            f.addAction(Const.ACTION_TASK_CLEAN);
             android.content.BroadcastReceiver r = new android.content.BroadcastReceiver() {
                 @Override
                 public void onReceive(Context c, android.content.Intent intent) {
+                    if (intent == null) {
+                        return;
+                    }
+                    // 自动清理未完成识别：模块设置页开关变化时发过来。
+                    // 先保存开关；打开就立即清一次历史未完成任务，并把条数回传给模块 App。
+                    if (Const.ACTION_TASK_CLEAN.equals(intent.getAction())) {
+                        if (!SenderGuard.allow(this, c)) {
+                            return;
+                        }
+                        final boolean on = intent.getBooleanExtra(
+                                Const.EXTRA_AUTO_CLEAR_TASKS, true);
+                        AiTaskCleaner.setEnabled(c, on);
+                        Logx.i("[task-clean] 收到开关广播：enabled=" + on);
+                        if (on) {
+                            final Context app = c.getApplicationContext() != null
+                                    ? c.getApplicationContext() : c;
+                            new Thread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    int n = AiTaskCleaner.cleanNow(app, "toggle");
+                                    try {
+                                        android.content.Intent res =
+                                                new android.content.Intent(
+                                                        Const.ACTION_TASK_CLEAN_RESULT);
+                                        res.setPackage(Const.MODULE_PKG);
+                                        res.putExtra(Const.EXTRA_CLEANED_COUNT, n);
+                                        res.putExtra(Const.EXTRA_OK, true);
+                                        res.addFlags(android.content.Intent.FLAG_RECEIVER_FOREGROUND);
+                                        app.sendBroadcast(res);
+                                    } catch (Throwable t) {
+                                        Logx.w("[task-clean] 回包失败：" + t.getMessage());
+                                    }
+                                }
+                            }, "bee-task-clean-toggle").start();
+                        }
+                        return;
+                    }
                     // AI 接管开关：模块 App 起来代理之后会告诉我们"可以接管了"。
-                    if (intent != null && Const.ACTION_AI_MODE.equals(intent.getAction())) {
+                    if (Const.ACTION_AI_MODE.equals(intent.getAction())) {
                         AiTakeover.setEnabled(
                                 intent.getBooleanExtra(Const.EXTRA_AI_ENABLED, true));
                         Logx.i("[ai-hook] 收到开关广播：enabled="
@@ -690,6 +767,10 @@ public class BeeShotModule extends XposedModule {
                         // 派发请求里带着模块设置页那个开关的最新值，先同步过来
                         HostWatcher.setAutoDelete(
                                 intent.getBooleanExtra(Const.EXTRA_AUTO_DELETE, true));
+                        if (intent.hasExtra(Const.EXTRA_AUTO_CLEAR_TASKS)) {
+                            AiTaskCleaner.setEnabled(c,
+                                    intent.getBooleanExtra(Const.EXTRA_AUTO_CLEAR_TASKS, false));
+                        }
                         // 连点时把**本次截图的精确路径**带过来，直接派发这张，不再靠
                         // newestShot() 猜"最新"——连点时上一张还没删，猜会猜错、丢图。
                         String path = intent.getStringExtra(Const.EXTRA_PATH);

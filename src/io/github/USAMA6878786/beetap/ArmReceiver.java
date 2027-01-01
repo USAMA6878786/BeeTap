@@ -49,6 +49,11 @@ public class ArmReceiver extends BroadcastReceiver {
             // 只挡模块侧的清理线程是挡不住的。
             boolean autoDelete = intent.getBooleanExtra(Const.EXTRA_AUTO_DELETE, true);
             HostWatcher.setAutoDelete(autoDelete);
+            // 「自动清理未完成识别」开关也跟着放行广播带进来（设置页改了立即同步）。
+            if (intent.hasExtra(Const.EXTRA_AUTO_CLEAR_TASKS)) {
+                AiTaskCleaner.setEnabled(context,
+                        intent.getBooleanExtra(Const.EXTRA_AUTO_CLEAR_TASKS, false));
+            }
         } catch (Throwable ignored) {
         }
         HostVerdict.setPrecise(precise);

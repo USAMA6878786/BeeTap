@@ -170,6 +170,34 @@ public class SettingsActivity extends Activity {
                     }
                 });
 
+        // 自动清理未完成识别：蜜蜂记账 4.3.x 会把「没识别到账单 / 失败 / 超时」的
+        // 任务留在 AI 任务中心的「异常」页签里，主页还挂着「N 项 AI 识别未完成」横幅，
+        // 得手动点删除。打开这个开关：① 立刻把已有的未完成任务清掉；
+        // ② 之后每次识别结束若又产生未完成任务，自动清理（DB 行 + 暂存图）。
+        Ui.switchRow(this, behaviorCard, "自动清理未完成识别",
+                "没识别到账单时不保留任务记录",
+                Prefs.autoClearTasks(this), new Ui.OnToggle() {
+                    @Override
+                    public void onToggle(final boolean on) {
+                        Prefs.setAutoClearTasks(SettingsActivity.this, on);
+                        Logx.i("[settings] auto-clear-tasks set to " + on);
+                        TaskCleanClient.apply(SettingsActivity.this, on,
+                                new TaskCleanClient.Callback() {
+                                    @Override
+                                    public void onDone(boolean replied, int cleaned) {
+                                        if (!on) {
+                                            return;
+                                        }
+                                        if (replied && cleaned > 0) {
+                                            showToast("已开启，清理了 " + cleaned + " 条未完成记录");
+                                        } else {
+                                            showToast("已开启自动清理");
+                                        }
+                                    }
+                                });
+                    }
+                });
+
         // 接管 AI 识别：模块在本地架代理，代替蜜蜂记账去访问 AI。
         // 关掉就停掉代理 —— 宿主侧的钩子只探测端口通不通，探测不到就回到直连（旧行为）。
         Ui.switchRow(this, behaviorCard, "接管 AI 识别",
@@ -316,6 +344,10 @@ public class SettingsActivity extends Activity {
             + "只是排队时会多等几次系统解冻\n\n"
             + "截屏只有一条路：root 直接抓帧（约 0.25 秒）；抓帧失败才退回 root 注入按键。\n\n"
             + "分工：截屏、派发、AI 请求、删图都由 BeeTap 完成；蜜蜂记账只负责把图解析成账单写进账本。\n\n"
+            + "「自动清理未完成识别」：蜜蜂记账 4.3.x 会把没识别到账单（或失败、超时）的截图留在"
+            + "「AI 任务中心 → 异常」里，主页还会显示「N 项 AI 识别未完成」。打开这个开关后，"
+            + "BeeTap 会立刻清掉已有的这类记录（连同暂存图），之后每次识别结束若又产生未完成任务也自动清掉，"
+            + "不用再手动去任务中心点「删除」。已入账、待确认的任务不受影响。\n\n"
             + "整个过程：收起面板 → 等 0.1 秒 → BeeTap 截屏 → 弹「截图成功」→ BeeTap 派发并代发 AI 请求 → "
             + "蜜蜂记账解析落库 → BeeTap 删图。\n\n"
             + "从点击到删图实测约 4~7 秒，大头在 AI 识别（3~5 秒）；连点时会排队，逐个处理。";

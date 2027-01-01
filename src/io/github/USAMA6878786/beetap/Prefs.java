@@ -17,6 +17,7 @@ public final class Prefs {
     private static final String KEY_ROOT_ASKED = "root_asked";
     private static final String KEY_COMPRESS = "compress";
     private static final String KEY_COMPRESS_INITED = "compress_inited";
+    private static final String KEY_AUTO_CLEAR_TASKS = "auto_clear_tasks";
 
     // ---------------------------------------------------------------- 关于「等待时长」
     //
@@ -237,6 +238,31 @@ public final class Prefs {
         try {
             c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
                     .edit().putBoolean(KEY_AUTO_DELETE, v).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 是否自动清理「AI 任务中心」里未完成的识别任务（默认**关**）。
+     *
+     * <p>打开后：没识别到账单（{@code no_bill}）或失败 / 超时 / 被中断的任务记录
+     * 会被自动删除（连同暂存图），不再需要用户到任务中心手动点「删除」；
+     * 开关打开的那一刻也会先把已有的未完成任务清一次。
+     * 已确认 / 自动入账 / 已忽略的任务不受影响。
+     */
+    public static boolean autoClearTasks(Context c) {
+        try {
+            return c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+                    .getBoolean(KEY_AUTO_CLEAR_TASKS, false);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static void setAutoClearTasks(Context c, boolean v) {
+        try {
+            c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+                    .edit().putBoolean(KEY_AUTO_CLEAR_TASKS, v).apply();
         } catch (Throwable ignored) {
         }
     }

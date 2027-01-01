@@ -182,6 +182,27 @@ public final class Const {
     /** 模块 App 自己记的"接管"开关（默认开：装了模块就是想用它）。 */
     public static final String PREF_AI_TAKEOVER = "ai_takeover";
 
+    // ---------------------------------------------------------------- AI 未完成任务自动清理
+
+    /** 模块 App -> 宿主进程：同步「自动清理未完成识别任务」开关，打开时立即清一次。 */
+    public static final String ACTION_TASK_CLEAN = "io.github.USAMA6878786.beetap.TASK_CLEAN";
+
+    /** 宿主 -> 模块 App：本次清理结果。 */
+    public static final String ACTION_TASK_CLEAN_RESULT =
+            "io.github.USAMA6878786.beetap.TASK_CLEAN_RESULT";
+
+    /**
+     * 广播里携带的开关值：是否自动清理未完成识别任务
+     * （{@code no_bill / failed / timeout / interrupted}）。
+     *
+     * <p>搭放行 / 派发广播的车一起送进宿主，这样即使用户没点过设置页里的开关广播，
+     * 宿主侧的状态也总是和模块 App 里的设置一致。
+     */
+    public static final String EXTRA_AUTO_CLEAR_TASKS = "auto_clear_tasks";
+
+    /** 清理回包里携带的：本次删掉了几条未完成任务。 */
+    public static final String EXTRA_CLEANED_COUNT = "cleaned_count";
+
     /** 统一日志 TAG。 */
     public static final String TAG = "BeeShot";
 

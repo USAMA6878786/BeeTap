@@ -89,6 +89,9 @@ final class HostBridge {
 
                         // 盯住数据库文件的变动：在蜜蜂记账里增删改一笔账，小组件也要跟着更新。
                         DbWatcher.start(appRef);
+
+                        // 若「自动清理未完成识别」开关开着，进程起来后补清一次残留任务。
+                        AiTaskCleaner.onHostAttached(appRef);
                     } catch (Throwable t) {
                         Logx.e("[bridge] background init failed", t);
                     }
