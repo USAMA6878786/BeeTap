@@ -1,9 +1,9 @@
 {
-  "version": "4.10",
-  "versionCode": 121,
-  "zipUrl": "https://raw.githubusercontent.com/USAMA6878786/BeeTap/main/BeeTap-v4.10.apk",
+  "version": "4.11",
+  "versionCode": 122,
+  "zipUrl": "https://raw.githubusercontent.com/USAMA6878786/BeeTap/main/BeeTap-v4.11.apk",
   "changelog": "https://raw.githubusercontent.com/USAMA6878786/BeeTap/main/CHANGELOG.md",
-  "notes": "### 开关改名\n- 设置页开关「自动清理未完成识别任务」更名为「清理AI任务中心异常任务」（说明文字不变）。",
+  "notes": "### 修复：清理后 AI 任务中心仍显示「未完成 / 异常 1」，必须重启蜜蜂记账\n- 原因：模块是在**另一个数据库连接**里事后删任务行的，蜜蜂记账的 Flutter 界面（drift）收不到外部写入的变更通知，内存里还留着那条任务，所以必须重启 App 才消失。\n- 改法：**从源头拦截**——开关打开时，在 `ai_recognition_tasks` 表上装两个 SQLite 触发器（`AFTER INSERT` / `AFTER UPDATE OF status`）：任务状态一旦变成 `no_bill / failed / timeout / interrupted`，就在**宿主自己那条写语句里**直接删掉该任务及其草稿。异常任务从一开始就不会留在库里；删除发生在宿主自己的连接上，drift 会照常通知界面刷新，不用重启蜜蜂记账。\n- 正常任务（`pending / processing / confirmed / auto_booked / discarded` 等）不受影响。\n- 关闭开关时自动移除触发器，恢复蜜蜂记账原生行为；模块升级后会随打开设置页/清理自动把触发器补装到已开着的宿主进程；原有的事后清理逻辑保留作兜底（清掉开启前已有的未完成任务）。",
   "size": 156794,
   "publishedAt": "2027-01-01"
 }

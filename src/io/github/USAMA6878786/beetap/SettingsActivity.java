@@ -111,6 +111,12 @@ public class SettingsActivity extends Activity {
         KeepAliveService.ensureChannel(this);
         KeepAliveService.start(this);
 
+        // 「清理AI任务中心异常任务」开着时，顺手同步一次给宿主：
+        // 保证升级模块后（宿主还活着、没重新 attach）数据库里的拦截触发器也能补装上。
+        if (Prefs.autoClearTasks(this)) {
+            TaskCleanClient.apply(this, true, null);
+        }
+
         // 后台 Toast 需要悬浮窗权限，顺手授一次
         new Thread(new Runnable() {
             @Override
@@ -377,7 +383,7 @@ public class SettingsActivity extends Activity {
             + "「清理AI任务中心异常任务」：蜜蜂记账 4.3.x 会把没识别到账单（或失败、超时）的截图留在"
             + "「AI 任务中心 → 异常」里，主页还会显示「N 项 AI 识别未完成」。打开这个开关后，"
             + "BeeTap 会立刻清掉已有的这类记录（连同暂存图），之后每次识别结束若又产生未完成任务也自动清掉，"
-            + "不用再手动去任务中心点「删除」。已入账、待确认的任务不受影响。\n\n"
+            + "不用再手动去任务中心点「删除」。异常任务是在数据库层直接拦截的，从一开始就不会留下来，任务中心也不需要重启就能刷新。已入账、待确认的任务不受影响。\n\n"
             + "记完即显示：只要蜜蜂记账界面还开着，截图识别会直接交给它自己的界面引擎处理，"
             + "AI 入账成功后当前明细列表与汇总自动显示最新一笔，不用重启蜜蜂记账，界面也不会闪。\n\n"
             + "软件更新：每次模块冷启动都会在后台静默检查一次更新（不需要开关），发现新版本会发通知；"

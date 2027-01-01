@@ -69,6 +69,36 @@ final class AiTaskCleaner {
     /** 一次最多删多少条（防御性上限；正常最多也就几十条）。 */
     private static final int MAX_PER_PASS = 500;
 
+    // ------------------------------------------------------------ 源头拦截（触发器）
+    //
+    // 光靠「事后删库」不够：宿主界面已经把它读进内存后，外部连接删库不会触发 drift
+    // 的 watch 通知，AI 任务中心 / 「N 项未完成」横幅会一直停在旧数据，必须重启 App。
+    //
+    // 所以开关打开时在这张表上装两个触发器：当任务状态变成「异常」（no_bill / failed /
+    // timeout / interrupted）时，**在同一条由宿主自己发起的 UPDATE（或 INSERT）语句里**
+    // 直接把任务（和它的草稿）删掉。这样：
+    //   · 异常任务从一开始就不会留在库里，等于"从没生成过"；
+    //   · 删除发生在宿主自己的数据库连接上，drift 会照常广播表变更 → 任务中心界面
+    //     自己就会刷新，不需要我们重建 Activity，也不需要重启蜜蜂记账。
+    // 正常任务（pending / processing / confirmed / auto_booked / discarded ...）完全不受影响。
+    // 开关关闭时会 DROP 掉这两个触发器，恢复宿主原生行为。
+
+    private static final String TRIG_INS = "beetap_drop_abnormal_ins";
+    private static final String TRIG_UPD = "beetap_drop_abnormal_upd";
+
+    private static final String SQL_TRIG_INS =
+            "CREATE TRIGGER IF NOT EXISTS " + TRIG_INS + " AFTER INSERT ON ai_recognition_tasks"
+                    + " WHEN NEW.status IN " + UNFINISHED + " BEGIN"
+                    + " DELETE FROM ai_recognition_drafts WHERE task_id = NEW.id;"
+                    + " DELETE FROM ai_recognition_tasks WHERE id = NEW.id; END";
+
+    private static final String SQL_TRIG_UPD =
+            "CREATE TRIGGER IF NOT EXISTS " + TRIG_UPD
+                    + " AFTER UPDATE OF status ON ai_recognition_tasks"
+                    + " WHEN NEW.status IN " + UNFINISHED + " BEGIN"
+                    + " DELETE FROM ai_recognition_drafts WHERE task_id = NEW.id;"
+                    + " DELETE FROM ai_recognition_tasks WHERE id = NEW.id; END";
+
     private static volatile Boolean enabled;
 
     // ------------------------------------------------------------ 让宿主界面跟着刷新
@@ -143,6 +173,23 @@ final class AiTaskCleaner {
         if (prev != on) {
             Logx.i("[task-clean] 开关 " + (on ? "打开" : "关闭"));
         }
+        // 源头拦截触发器跟着开关走：开 → 安装；关 → 移除。放后台线程，别卡广播主线程。
+        final Context app = (ctx == null) ? null : appOf(ctx);
+        if (app != null) {
+            try {
+                EXEC.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            syncTriggersNow(app, on);
+                        } catch (Throwable t) {
+                            Logx.w("[task-clean] 同步拦截触发器失败：" + t.getMessage());
+                        }
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     // ------------------------------------------------------------ 宿主 Activity 生命周期
@@ -211,7 +258,22 @@ final class AiTaskCleaner {
             return;
         }
         final Context app = appOf(ctx);
-        if (!isEnabled(app)) {
+        final boolean on = isEnabled(app);
+        // 不管开关开没开，都按开关状态对一次触发器：开 → 确保装上（自愈）；关 → 确保没残留。
+        try {
+            EXEC.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        syncTriggersNow(app, on);
+                    } catch (Throwable t) {
+                        Logx.w("[task-clean] 宿主启动同步拦截触发器失败：" + t.getMessage());
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        if (!on) {
             return;
         }
         schedule(app, "host-attach", 2500L);
@@ -305,6 +367,12 @@ final class AiTaskCleaner {
                     // 宿主自己的连接可能正在写：等锁最多 2.5 秒再报 BUSY
                     db.execSQL("PRAGMA busy_timeout = 2500");
                 } catch (Throwable ignored) {
+                }
+                // 自愈：宿主库迁移/重建可能把触发器冲掉，每次清理顺手补装（幂等）。
+                try {
+                    ensureTriggers(db);
+                } catch (Throwable t) {
+                    Logx.w("[task-clean] 安装拦截触发器失败：" + t.getMessage());
                 }
 
                 // 先查出要删的 id（只认白名单状态）；顺带记下 created_at，
@@ -425,6 +493,102 @@ final class AiTaskCleaner {
         } catch (Throwable ignored) {
         }
         return ids.size();
+    }
+
+    /**
+     * 按开关状态同步数据库触发器：on=true 安装（幂等），on=false 移除。
+     * 同步执行（调用方应在后台线程），返回是否成功。
+     */
+    static boolean syncTriggersNow(Context ctx, boolean on) {
+        if (ctx == null) {
+            return false;
+        }
+        final Context app = appOf(ctx);
+        File dbFile = ExpenseQuery.findDb(app);
+        if (dbFile == null) {
+            Logx.w("[task-clean] 同步拦截触发器：找不到宿主数据库");
+            return false;
+        }
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            SQLiteDatabase db = null;
+            try {
+                db = SQLiteDatabase.openDatabase(dbFile.getAbsolutePath(), null,
+                        SQLiteDatabase.OPEN_READWRITE);
+                try {
+                    db.execSQL("PRAGMA busy_timeout = 2500");
+                } catch (Throwable ignored) {
+                }
+                if (!tableExists(db, "ai_recognition_tasks")) {
+                    // 宿主库还没建好：下次宿主启动 / 清理时会再试
+                    return false;
+                }
+                db.beginTransaction();
+                try {
+                    if (on) {
+                        ensureTriggers(db);
+                    } else {
+                        dropTriggers(db);
+                    }
+                    db.setTransactionSuccessful();
+                } finally {
+                    try {
+                        db.endTransaction();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                Logx.i("[task-clean] 异常任务拦截触发器已" + (on ? "启用" : "移除"));
+                return true;
+            } catch (Throwable t) {
+                Logx.w("[task-clean] 同步拦截触发器第 " + attempt + " 次失败："
+                        + t.getClass().getSimpleName() + ": " + t.getMessage());
+                if (attempt >= 3) {
+                    return false;
+                }
+                try {
+                    Thread.sleep(200L);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            } finally {
+                if (db != null) {
+                    try {
+                        db.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void ensureTriggers(SQLiteDatabase db) {
+        db.execSQL(SQL_TRIG_INS);
+        db.execSQL(SQL_TRIG_UPD);
+    }
+
+    private static void dropTriggers(SQLiteDatabase db) {
+        db.execSQL("DROP TRIGGER IF EXISTS " + TRIG_INS);
+        db.execSQL("DROP TRIGGER IF EXISTS " + TRIG_UPD);
+    }
+
+    private static boolean tableExists(SQLiteDatabase db, String name) {
+        Cursor c = null;
+        try {
+            c = db.rawQuery(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name=? LIMIT 1",
+                    new String[]{name});
+            return c != null && c.moveToFirst();
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            if (c != null) {
+                try {
+                    c.close();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
     }
 
     /** 删掉 {@code files/ai_tasks/<taskId>/} 整个目录（带路径穿越防护）。 */
