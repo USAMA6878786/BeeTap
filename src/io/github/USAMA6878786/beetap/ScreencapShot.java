@@ -113,7 +113,7 @@ final class ScreencapShot {
             java.io.FileOutputStream os = new java.io.FileOutputStream(jpg);
             bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, os);
             os.close();
-            String name = "Screenshot_" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+            String name = "Screenshot_" + new SimpleDateFormat("yyyyMMdd-HHmmssSSS", Locale.US)
                     .format(new Date()) + "_beehelper.jpg";
             return insert(c, jpg, name, "image/jpeg");
         } catch (Throwable t) {
@@ -128,7 +128,7 @@ final class ScreencapShot {
     /** 按扩展名决定 MIME 和文件名：压缩过的是 jpg，没压的是 png。 */
     private static String insertIntoGallery(Context c, File f) {
         boolean jpeg = f.getName().toLowerCase(Locale.US).endsWith(".jpg");
-        String name = "Screenshot_" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US)
+        String name = "Screenshot_" + new SimpleDateFormat("yyyyMMdd-HHmmssSSS", Locale.US)
                 .format(new Date()) + "_beehelper." + (jpeg ? "jpg" : "png");
         return insert(c, f, name, jpeg ? "image/jpeg" : "image/png");
     }
@@ -155,7 +155,13 @@ final class ScreencapShot {
             copy(png, os);
             ContentValues done = new ContentValues();
             done.put(MediaStore.Images.Media.IS_PENDING, 0);
-            cr.update(uri, done, null, null);
+            int updated = cr.update(uri, done, null, null);
+            if (updated <= 0) {
+                // 行在收尾前被媒体扫描删掉（同名并发插入/扫描竞态）→ 文件会一直是 pending，
+                // 宿主读它会 EACCES。这里直接判失败，调用方走兜底，而不是把坏路径派发出去。
+                Logx.w("[screencap] 写媒体库：收尾更新未命中（行已被移除），放弃这张 name=" + name);
+                return null;
+            }
 
             String path = queryData(cr, uri);
             Logx.i("[screencap] 已写入相册 name=" + name + " path=" + path);

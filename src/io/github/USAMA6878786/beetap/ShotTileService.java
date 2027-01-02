@@ -55,6 +55,18 @@ public class ShotTileService extends TileService {
     private static final String TILE_LABEL = "记账";
     private static final String TILE_SUBTITLE = "点一下截屏记账";
 
+    /**
+     * 截图/派发是否正在进行。
+     *
+     * <p>HyperOS 上 `cmd statusbar click-tile` 以及部分 ROM 的双击会连续触发两次
+     * {@link #onClick()}：两次并发 {@code ScreencapShot.take()} 在同一秒内以同名插入
+     * MediaStore，会撞出「(1).jpg」、被媒体扫描删行或写坏文件——宿主随后要么
+     * {@code PathAccessException}（处理截图失败，通知闪退），要么读到残图被模型
+     * 误判成假账单。这里用 CAS 把并发的重复点击挡在门外，只让第一次点击干活。
+     */
+    private static final java.util.concurrent.atomic.AtomicBoolean CAPTURING =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
+
     @Override
     public void onStartListening() {
         super.onStartListening();
@@ -192,6 +204,10 @@ public class ShotTileService extends TileService {
                 guideToRootPermission();
                 return;
             }
+            if (!CAPTURING.compareAndSet(false, true)) {
+                Logx.i("[tile] 忽略重复点击：上一次截屏/派发仍在进行");
+                return;
+            }
             final long clickAt = System.currentTimeMillis();
             // 窗口给得宽松一点：su 开销 + 系统落库 + ContentObserver 回调都要装进去。
             final long until = clickAt + Const.ARM_GRACE_MS + 6000L;
@@ -206,6 +222,7 @@ public class ShotTileService extends TileService {
             new Thread(new Runnable() {
                 @Override
                 public void run() {
+                    try {
                     long t0 = System.currentTimeMillis();
                     // 先解析出宿主真实包名（广播定向要用它；root 命令也用它）。
                     HostInfo.pkg(app);
@@ -330,9 +347,15 @@ public class ShotTileService extends TileService {
                         Logx.i("[tile] capture failed, dumping logcat snapshot");
                         RootShell.appendLogcatToDownload();
                     }
+                    } catch (Throwable t) {
+                        Logx.e("[tile] capture worker failed", t);
+                    } finally {
+                        CAPTURING.set(false);
+                    }
                 }
             }, "bee-shot-orchestrator").start();
         } catch (Throwable t) {
+            CAPTURING.set(false);
             Logx.e("[tile] onClick failed", t);
         }
     }

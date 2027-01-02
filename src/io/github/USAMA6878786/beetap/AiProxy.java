@@ -61,8 +61,16 @@ final class AiProxy {
     private static final int READ_TIMEOUT_MS = 90_000;
     private static final int CONNECT_TIMEOUT_MS = 15_000;
 
-    /** 重试间隔：断连/429/5xx 时退避。三次覆盖掉绝大多数瞬时故障。 */
-    private static final long[] RETRY_DELAYS = new long[]{800L, 2_000L, 4_000L};
+    /**
+     * 重试间隔：断连/429/5xx/400-1210 时退避。
+     *
+     * <p>实测（2027-01-02 在线压测 12 轮）：上游智谱偶发连续 10~20 秒对正常 50KB 请求
+     * 全回 400 read request body error；原来 4 次尝试只等 6.8 秒就放弃，连着两轮识别
+     * 直接失败、通知栏「正在识别」瞬间消失。拉长到 6 次尝试总等待 ~18 秒能盖住这种抖动，
+     * 仍在宿主的请求超时之内。
+     */
+    private static final long[] RETRY_DELAYS =
+            new long[]{600L, 1_500L, 3_000L, 5_000L, 8_000L};
 
     private static volatile ServerSocket server;
     private static volatile boolean running = false;
@@ -216,6 +224,19 @@ final class AiProxy {
             String upstream = route.upstream;
             String target = trimSlash(upstream) + route.tail;
 
+            // 残图保护：真正的截图请求体 45~65KB；若图片 base64 短到离谱（<1200 字符 ≈ <900 字节），
+            // 说明截图文件是残缺/占位的。这种请求发上去 glm-4v-flash 会凭空编一条
+            // 「超市购物 100 元」把假账记进账本，宁可直接拒掉让宿主按识别失败处理。
+            int b64len = imageB64Length(body);
+            if (b64len >= 0 && b64len < 1200) {
+                Logx.w("[ai-proxy] 拒绝异常小图请求：base64 仅 " + b64len + " 字符（请求体 "
+                        + body.length + "B），疑似截屏文件残缺");
+                byte[] err = ("{\"error\":{\"message\":\"BeeShot proxy 拒绝：图片数据异常过小（疑似截图残缺），请重试\"}}")
+                        .getBytes("UTF-8");
+                writeRaw(out, 502, "application/json", err);
+                return;
+            }
+
             String key = imageHash(body);
             Cached cached = lookupCache(key);
             if (cached != null) {
@@ -303,6 +324,9 @@ final class AiProxy {
                 byte[] resp = readAll(is);
                 Logx.i("[ai-proxy] 上游 " + code + " 用时 " + (System.currentTimeMillis() - t0)
                         + "ms" + (attempt > 0 ? "（第 " + (attempt + 1) + " 次尝试）" : ""));
+                if (code >= 400) {
+                    Logx.w("[ai-proxy] 上游 " + code + " 响应体: " + snippet(resp, 200));
+                }
 
                 // 哪些响应值得重试：
                 //   429 / 5xx           —— 限流与上游故障
@@ -353,6 +377,38 @@ final class AiProxy {
             }
         }
         return null;
+    }
+
+    /** 取响应体前若干字节做日志（UTF-8，替换掉换行）。 */
+    private static String snippet(byte[] b, int max) {
+        if (b == null) {
+            return "";
+        }
+        try {
+            String str = new String(b, 0, Math.min(b.length, max), "UTF-8");
+            return str.replace("\n", " ").replace("\r", " ");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    /** 请求体里图片 base64 的长度（chars）；找不到 base64 图返回 -1。 */
+    private static int imageB64Length(byte[] body) {
+        try {
+            String s = new String(body, "UTF-8");
+            int at = s.indexOf("base64,");
+            if (at < 0) {
+                return -1;
+            }
+            int start = at + "base64,".length();
+            int end = s.indexOf('"', start);
+            if (end < start) {
+                return -1;
+            }
+            return end - start;
+        } catch (Throwable t) {
+            return -1;
+        }
     }
 
     /** 上游回的是不是"读请求体失败"（智谱 1210）——这种 400 是瞬时的，值得重发。 */
